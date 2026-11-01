@@ -58,6 +58,9 @@ struct EarlierRecordingsView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
+                        // REM  HIS FEEDBACK, build 55 on the iPhone 11 Pro, 2026-11-01: "Transcrib / e" wrapped and lost its glyph.
+                        // REM  His fix: "fit to length or center in the button because it doesnt look like it has a glyph like
+                        // REM  share audio does". Each button is as wide as its glyph + words, on one line, never squeezed.
                         HStack(spacing: 12) {
                             Button {
                                 dismiss()
@@ -67,6 +70,9 @@ struct EarlierRecordingsView: View {
                             Button { sharing = take } label: { Label("Share Audio", systemImage: "square.and.arrow.up") }
                                 .buttonStyle(.bordered)
                         }
+                        .labelStyle(.titleAndIcon)
+                        .lineLimit(1)
+                        .fixedSize()
                         .font(.system(size: 18))
                     }
                     .padding(.vertical, 6)
