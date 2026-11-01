@@ -38,6 +38,7 @@ struct EarlierRecordingsView: View {
     @State private var recordings = EarlierRecording.all()
     @State private var lengths: [URL: TimeInterval] = [:]
     @State private var sharing: EarlierRecording?
+    @State private var confirmDelete: EarlierRecording?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -76,6 +77,12 @@ struct EarlierRecordingsView: View {
                         .font(.system(size: 18))
                     }
                     .padding(.vertical, 6)
+                    // REM  HIS FEEDBACK, build 55 on the iPhone 11 Pro, 2026-11-01: "These recordings should be swipe to
+                    // REM  delete" · "yes build the swipe to delete". Asks first, like deleting a document does: a take may be
+                    // REM  the only copy of something that never transcribed.
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) { confirmDelete = take } label: { Label("Delete", systemImage: "trash") }
+                    }
                     .task {
                         if let length = try? await AVURLAsset(url: take.url).load(.duration).seconds, length.isFinite {
                             lengths[take.url] = length
@@ -88,6 +95,18 @@ struct EarlierRecordingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .sheet(item: $sharing) { take in ShareSheet(items: [take.url]) }
+            .alert("Delete this recording?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
+                Button("Delete", role: .destructive) {
+                    if let take = confirmDelete {
+                        try? FileManager.default.removeItem(at: take.url)
+                        recordings = EarlierRecording.all()
+                    }
+                    confirmDelete = nil
+                }
+                Button("Cancel", role: .cancel) { confirmDelete = nil }
+            } message: {
+                Text("It's removed from this iPhone and can't be brought back.")
+            }
         }
     }
 }
