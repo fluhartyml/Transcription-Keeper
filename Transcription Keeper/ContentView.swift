@@ -27,6 +27,7 @@ struct ContentView: View {
     /// Takes still on this phone — the way back to one that never transcribed (EarlierRecordingsView).
     @State private var earlierCount = 0
     @State private var showingEarlier = false
+    @Environment(\.scenePhase) private var scenePhase
 
     // Results state
     @State private var lastRecordingURL: URL?
@@ -707,8 +708,16 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            TranscriptStore.receiveShared()
             TranscriptStore.purgeExpired()
             savedCount = TranscriptStore.all().count
+        }
+        // REM  B-031.4: "yes add share to transcription keeper too." A text shared while the app sat in the background
+        // REM  is picked up when you come back to it, so Saved shows it without a relaunch.
+        .onChange(of: scenePhase) {
+            if scenePhase == .active, TranscriptStore.receiveShared() > 0 {
+                savedCount = TranscriptStore.all().count
+            }
         }
         // His report, 2026-09-08: "the (i) is too small and squished under the battery."
         // Then, after more padding: "top of the (i) circle is under the battery."
@@ -1229,12 +1238,16 @@ struct ContentView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.blue)
 
-                Button(action: { showingShareAudio = true }) {
-                    Label("Share Audio", systemImage: "waveform")
-                        .frame(maxWidth: .infinity)
+                // REM  B-031.4: a text shared into the app is a saved document with no recordings. Share Audio is
+                // REM  left off for it rather than offered with nothing (or another document's audio) behind it.
+                if !(currentDocument != nil && documentAudio.isEmpty) {
+                    Button(action: { showingShareAudio = true }) {
+                        Label("Share Audio", systemImage: "waveform")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
             }
             .padding(.horizontal)
 

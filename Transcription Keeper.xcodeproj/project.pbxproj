@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		C0F505833038DC0E007C6102 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = C0F505823038DC0E007C6102 /* FluidAudio */; };
+		C0B031040000000000000002 /* Transcription Keeper Share.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C0B031040000000000000001 /* Transcription Keeper Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -25,12 +26,34 @@
 			remoteGlobalIDString = C0AB8EB52ED8B19500124427;
 			remoteInfo = "Transcription Keeper";
 		};
+		C0B031040000000000000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C0AB8EAE2ED8B19500124427 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C0B031040000000000000008;
+			remoteInfo = "Transcription Keeper Share";
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C0B031040000000000000005 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C0B031040000000000000002 /* Transcription Keeper Share.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		C0AB8EB62ED8B19500124427 /* Transcription Keeper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Transcription Keeper.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0AB8EC32ED8B19600124427 /* Transcription KeeperTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Transcription KeeperTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0AB8ECD2ED8B19600124427 /* Transcription KeeperUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Transcription KeeperUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		C0B031040000000000000001 /* Transcription Keeper Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Transcription Keeper Share.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -47,6 +70,16 @@
 		C0AB8ED02ED8B19600124427 /* Transcription KeeperUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = "Transcription KeeperUITests";
+			sourceTree = "<group>";
+		};
+		C0B031040000000000000006 /* Transcription Keeper Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Transcription Keeper Shared";
+			sourceTree = "<group>";
+		};
+		C0B031040000000000000007 /* Transcription Keeper Share */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Transcription Keeper Share";
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -74,6 +107,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C0B03104000000000000000A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -81,6 +121,8 @@
 			isa = PBXGroup;
 			children = (
 				C0AB8EB82ED8B19500124427 /* Transcription Keeper */,
+				C0B031040000000000000006 /* Transcription Keeper Shared */,
+				C0B031040000000000000007 /* Transcription Keeper Share */,
 				C0AB8EC62ED8B19600124427 /* Transcription KeeperTests */,
 				C0AB8ED02ED8B19600124427 /* Transcription KeeperUITests */,
 				C0AB8EB72ED8B19500124427 /* Products */,
@@ -93,6 +135,7 @@
 				C0AB8EB62ED8B19500124427 /* Transcription Keeper.app */,
 				C0AB8EC32ED8B19600124427 /* Transcription KeeperTests.xctest */,
 				C0AB8ECD2ED8B19600124427 /* Transcription KeeperUITests.xctest */,
+				C0B031040000000000000001 /* Transcription Keeper Share.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -107,13 +150,16 @@
 				C0AB8EB22ED8B19500124427 /* Sources */,
 				C0AB8EB32ED8B19500124427 /* Frameworks */,
 				C0AB8EB42ED8B19500124427 /* Resources */,
+				C0B031040000000000000005 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C0B031040000000000000004 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				C0AB8EB82ED8B19500124427 /* Transcription Keeper */,
+				C0B031040000000000000006 /* Transcription Keeper Shared */,
 			);
 			name = "Transcription Keeper";
 			packageProductDependencies = (
@@ -169,6 +215,29 @@
 			productReference = C0AB8ECD2ED8B19600124427 /* Transcription KeeperUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		C0B031040000000000000008 /* Transcription Keeper Share */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C0B03104000000000000000C /* Build configuration list for PBXNativeTarget "Transcription Keeper Share" */;
+			buildPhases = (
+				C0B031040000000000000009 /* Sources */,
+				C0B03104000000000000000A /* Frameworks */,
+				C0B03104000000000000000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C0B031040000000000000007 /* Transcription Keeper Share */,
+				C0B031040000000000000006 /* Transcription Keeper Shared */,
+			);
+			name = "Transcription Keeper Share";
+			packageProductDependencies = (
+			);
+			productName = "Transcription Keeper Share";
+			productReference = C0B031040000000000000001 /* Transcription Keeper Share.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -189,6 +258,9 @@
 					C0AB8ECC2ED8B19600124427 = {
 						CreatedOnToolsVersion = 26.1.1;
 						TestTargetID = C0AB8EB52ED8B19500124427;
+					};
+					C0B031040000000000000008 = {
+						CreatedOnToolsVersion = 27.1;
 					};
 				};
 			};
@@ -212,6 +284,7 @@
 				C0AB8EB52ED8B19500124427 /* Transcription Keeper */,
 				C0AB8EC22ED8B19600124427 /* Transcription KeeperTests */,
 				C0AB8ECC2ED8B19600124427 /* Transcription KeeperUITests */,
+				C0B031040000000000000008 /* Transcription Keeper Share */,
 			);
 		};
 /* End PBXProject section */
@@ -232,6 +305,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C0AB8ECB2ED8B19600124427 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C0B03104000000000000000B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -262,6 +342,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C0B031040000000000000009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -274,6 +361,11 @@
 			isa = PBXTargetDependency;
 			target = C0AB8EB52ED8B19500124427 /* Transcription Keeper */;
 			targetProxy = C0AB8ECE2ED8B19600124427 /* PBXContainerItemProxy */;
+		};
+		C0B031040000000000000004 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C0B031040000000000000008 /* Transcription Keeper Share */;
+			targetProxy = C0B031040000000000000003 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -404,8 +496,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Transcription Keeper.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 53;
+				CURRENT_PROJECT_VERSION = 57;
 				DEVELOPMENT_TEAM = 3X3F6UJ44H;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -440,8 +533,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Transcription Keeper.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 53;
+				CURRENT_PROJECT_VERSION = 57;
 				DEVELOPMENT_TEAM = 3X3F6UJ44H;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -476,7 +570,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 53;
+				CURRENT_PROJECT_VERSION = 57;
 				DEVELOPMENT_TEAM = 3X3F6UJ44H;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -498,7 +592,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 53;
+				CURRENT_PROJECT_VERSION = 57;
 				DEVELOPMENT_TEAM = 3X3F6UJ44H;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -519,7 +613,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 53;
+				CURRENT_PROJECT_VERSION = 57;
 				DEVELOPMENT_TEAM = 3X3F6UJ44H;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 3.1;
@@ -539,7 +633,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 53;
+				CURRENT_PROJECT_VERSION = 57;
 				DEVELOPMENT_TEAM = 3X3F6UJ44H;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 3.1;
@@ -552,6 +646,68 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = "Transcription Keeper";
+			};
+			name = Release;
+		};
+		C0B03104000000000000000D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "Transcription Keeper Share.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 57;
+				DEVELOPMENT_TEAM = 3X3F6UJ44H;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Transcription Keeper Share-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Transcription Keeper";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.NightGard.Transcription-Keeper.Share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C0B03104000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "Transcription Keeper Share.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 57;
+				DEVELOPMENT_TEAM = 3X3F6UJ44H;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Transcription Keeper Share-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Transcription Keeper";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.NightGard.Transcription-Keeper.Share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -590,6 +746,15 @@
 			buildConfigurations = (
 				C0AB8EDE2ED8B19600124427 /* Debug */,
 				C0AB8EDF2ED8B19600124427 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C0B03104000000000000000C /* Build configuration list for PBXNativeTarget "Transcription Keeper Share" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C0B03104000000000000000D /* Debug */,
+				C0B03104000000000000000E /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

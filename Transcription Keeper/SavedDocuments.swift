@@ -13,15 +13,9 @@
 import Foundation
 import SwiftUI
 
-struct SavedDocument: Codable, Identifiable, Hashable {
-    var name: String
-    var created: Date
-    var changed: Date
-    var paragraphs: [String]
-    /// File names in TranscriptStore.recordings.
-    var audio: [String]
-    var id: String { name }
-    var text: String { paragraphs.joined(separator: "\n\n") }
+// The SavedDocument model itself lives in Transcription Keeper Shared/SharedText.swift, so the Share extension
+// writes the same type (B-031.4). Only the part that needs the app's own folders stays here.
+extension SavedDocument {
     var audioURLs: [URL] { audio.map { TranscriptStore.recordings.appendingPathComponent($0) } }
 }
 
@@ -62,9 +56,31 @@ enum TranscriptStore {
         do { try FileManager.default.moveItem(at: url, to: target); return target } catch { return url }
     }
 
-    static func save(_ document: SavedDocument) {
-        guard let data = try? JSONEncoder().encode(document) else { return }
-        try? data.write(to: file(document.name), options: .atomic)
+    @discardableResult
+    static func save(_ document: SavedDocument) -> Bool {
+        guard let data = try? JSONEncoder().encode(document) else { return false }
+        return (try? data.write(to: file(document.name), options: .atomic)) != nil
+    }
+
+    // REM  B-031.4: "yes add share to transcription keeper too." Texts shared into the app wait in the App Group Inbox
+    // REM  (SharedText.swift). Each becomes a saved document here, beside the recordings' transcripts; its Inbox copy is
+    // REM  removed only once the saved copy is written, so nothing shared is lost. A name already taken gets " 2", " 3".
+    /// Moves every received text into the saved documents. Returns how many arrived.
+    @discardableResult
+    static func receiveShared() -> Int {
+        var arrived = 0
+        for (inboxFile, received) in SharedInbox.waiting() {
+            var document = received
+            var number = 2
+            while FileManager.default.fileExists(atPath: file(document.name).path) {
+                document.name = received.name + " \(number)"
+                number += 1
+            }
+            guard save(document) else { continue }
+            try? FileManager.default.removeItem(at: inboxFile)
+            arrived += 1
+        }
+        return arrived
     }
 
     static func all() -> [SavedDocument] {
@@ -138,7 +154,7 @@ struct SavedDocumentsView: View {
             }
             .navigationTitle("Saved Documents")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .onAppear { TranscriptStore.purgeExpired(); documents = TranscriptStore.all() }
+            .onAppear { TranscriptStore.receiveShared(); TranscriptStore.purgeExpired(); documents = TranscriptStore.all() }
             .onChange(of: days) { TranscriptStore.purgeExpired(); documents = TranscriptStore.all() }
             .alert("Delete this document and its recordings?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
                 Button("Delete", role: .destructive) {
