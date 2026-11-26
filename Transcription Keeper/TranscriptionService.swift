@@ -87,6 +87,15 @@ class TranscriptionService {
             let request = SFSpeechURLRecognitionRequest(url: audioURL)
             // Partial results carry the timings heard so far — that is the progress bar.
             request.shouldReportPartialResults = true
+            // REM  HIS REPORT, 2026-11-26 (TestFlight): a ~14-minute FaceTime call with Smitty saved as "0" — the
+            // REM  audio was fine (transcribed on the Mac afterwards). The request went to Apple's servers, which cap
+            // REM  each request at about a minute of audio. On device has no length cap — his word: "on device is
+            // REM  unlimited". So stay on the phone whenever the phone can do it.
+            // REM  (His question, same day: send one-minute slices to the server and splice them? Possible, as a
+            // REM  FALLBACK only — needs overlap at the cuts and shifted timings for speaker labels. Not built.)
+            if recognizer.supportsOnDeviceRecognition {
+                request.requiresOnDeviceRecognition = true
+            }
 
             // Perform recognition
             let result = try await recognizer.recognitionTask(with: request) { [weak self] partial in
@@ -112,7 +121,8 @@ class TranscriptionService {
             endBackgroundTask(success: true)
 
         } catch {
-            errorMessage = "Transcription failed: \(error.localizedDescription)"
+            // REM  Say plainly that the recording is safe and where to retry — a bare "0" read as "lost".
+            errorMessage = "Transcription failed: \(error.localizedDescription). The recording is kept — open Earlier and tap Transcribe to try again."
             statusMessage = ""
             endBackgroundTask(success: false)
         }
