@@ -1182,8 +1182,40 @@ struct ContentView: View {
 
     // MARK: - Results View
 
+    /// Share Text and Share Audio as one matched pair: same style, shape, size, one line each.
+    @ViewBuilder
+    private var shareButtons: some View {
+        Button(action: { showingShareText = true }) {
+            Label("Share Text", systemImage: "doc.text")
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .tint(.blue)
+        .accessibilityLabel("Share text")
+
+        // REM  B-031.4: a text shared into the app is a saved document with no recordings. Share Audio is
+        // REM  left off for it rather than offered with nothing (or another document's audio) behind it.
+        if !(currentDocument != nil && documentAudio.isEmpty) {
+            Button(action: { showingShareAudio = true }) {
+                Label("Share Audio", systemImage: "waveform")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(.green)
+            .accessibilityLabel("Share audio")
+        }
+    }
+
     private var resultsView: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 16) {
             // REM  EDITABLE, AND SWIPE BETWEEN DOCUMENTS — his ask 2026-10-27: "can it have swipe left and right between
             // REM  open transcripts? are transcripts editable incase the stt mis heard the speaker". The text is edited in
             // REM  place and saved as typed; a blank line splits paragraphs. Swipe left = older document, right = newer,
@@ -1207,10 +1239,9 @@ struct ContentView: View {
                 TextEditor(text: $editText)
                     .font(.system(size: 18))
                     .scrollContentBackground(.hidden)
-                    .frame(minHeight: 200, maxHeight: 320)
+                    .frame(minHeight: 160, maxHeight: 320)
                     .padding(8)
-                    .background(Color.gray.opacity(0.1))
-                    .cornerRadius(12)
+                    .background(Color.gray.opacity(0.1), in: .rect(cornerRadius: 16))
                     .onChange(of: editText) { applyEdit() }
                     .onChange(of: documentParagraphs, initial: true) {
                         // Only a change from elsewhere (a new take, a swipe) rewrites the editor — never the typing itself,
@@ -1229,35 +1260,27 @@ struct ContentView: View {
                 }
             )
 
-            // Share buttons
-            HStack(spacing: 16) {
-                Button(action: { showingShareText = true }) {
-                    Label("Share Text", systemImage: "doc.text")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.blue)
-
-                // REM  B-031.4: a text shared into the app is a saved document with no recordings. Share Audio is
-                // REM  left off for it rather than offered with nothing (or another document's audio) behind it.
-                if !(currentDocument != nil && documentAudio.isEmpty) {
-                    Button(action: { showingShareAudio = true }) {
-                        Label("Share Audio", systemImage: "waveform")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.green)
-                }
+            // REM  LAYOUT FIX — his screenshot 2026-11-27 17:29 (iPhone), relayed by Grok 17:31: Share Audio came out a
+            // REM  circle with its label broken "Shar / e / Au- / dio", taller than Share Text, and all four buttons the
+            // REM  same weight. Now: the Share pair is one matched set (same style, same width, one line each) that
+            // REM  stacks instead of wrapping at large text sizes; Record Next Paragraph is the only prominent button;
+            // REM  New Document is the quiet one. Words never break mid-word.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { shareButtons }
+                VStack(spacing: 12) { shareButtons }
             }
             .padding(.horizontal)
 
-            // New recording button
+            // New recording button — the main action, so the only prominent one.
             Button { showingResults = false } label: {
                 Label("Record Next Paragraph", systemImage: "mic.fill")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
             .tint(.red)
+            .accessibilityLabel("Record next paragraph")
             .padding(.horizontal)
 
             Button(action: startNewRecording) {
@@ -1265,6 +1288,9 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .accessibilityLabel("New document")
             .padding(.horizontal)
             .disabled(queueRunning)
 
