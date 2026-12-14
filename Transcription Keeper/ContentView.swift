@@ -1209,7 +1209,9 @@ struct ContentView: View {
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
-            .tint(.green)
+            // REM  Amber 01.001 (Michael, Dec 13: "2 looks optimized more than 3", "lock it please"): Share Audio is the
+            // REM  same capsule as Share Text in every way, tint included, so the pair reads as one matched set.
+            .tint(.blue)
             .accessibilityLabel("Share audio")
         }
     }
@@ -1290,6 +1292,9 @@ struct ContentView: View {
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
+            // REM  Amber 01.001: New Document becomes the quieter gray bordered button at the bottom; Record Next
+            // REM  Paragraph stays the only bold red one. Apple HIG: one prominent action per screen.
+            .tint(.gray)
             .accessibilityLabel("New document")
             .padding(.horizontal)
             .disabled(queueRunning)
