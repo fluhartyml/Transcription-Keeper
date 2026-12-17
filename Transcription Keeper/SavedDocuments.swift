@@ -130,8 +130,10 @@ enum TranscriptStore {
     /// Mirrors a document's text and recordings into its own folder in the app's iCloud Drive folder.
     static func mirrorToICloud(_ document: SavedDocument) {
         let urls = document.audioURLs
+        let name = document.name
+        let text = document.text
         Task.detached(priority: .utility) {
-            ICloudFolder.mirror(name: document.name, text: document.text, audio: urls)
+            ICloudFolder.mirror(name: name, text: text, audio: urls)
         }
     }
 }
@@ -144,7 +146,7 @@ enum TranscriptStore {
 // REM  Transcription Keeper › <document name> — its text as a .txt and its recordings beside it — the way Image Producer
 // REM  keeps its files in its own iCloud Drive folder. Share still offers every other destination.
 enum ICloudFolder {
-    static let container = "iCloud.com.NightGard.Transcription-Keeper"
+    nonisolated static let container = "iCloud.com.NightGard.Transcription-Keeper"
 
     /// iCloud Drive › Transcription Keeper. Nil when iCloud Drive is off or signed out. Call off the main thread.
     nonisolated static var documents: URL? {
