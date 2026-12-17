@@ -9,6 +9,7 @@ import Foundation
 import Speech
 import AVFoundation
 import BackgroundTasks
+import CoreMedia
 
 /// Service for transcribing audio files using SFSpeechRecognizer
 @MainActor
@@ -25,6 +26,12 @@ class TranscriptionService {
 
     /// Error message if transcription fails
     var errorMessage: String?
+
+    /// A warning that does not throw the transcript away — set when the text came back far shorter than the
+    /// recording, so a truncated transcript never sits in a document looking complete.
+    // REM  TK.008, locked 2026 DEC 17: build 62 saved 43 characters for a 21:10 recording with sound in every minute,
+    // REM  and said nothing. A transcript that short for that long a take now says so on screen.
+    var warningMessage: String?
 
     /// Progress message during transcription
     var statusMessage: String = ""
@@ -63,71 +70,210 @@ class TranscriptionService {
     }
 
     /// Transcribe audio file at URL
+    // REM  TK.008, locked 2026 DEC 17: "Move to on-device iOS 26 SpeechAnalyzer (gated with #available(iOS 26, *) per
+    // REM  the standing OS-floor rule, with a chunked fallback on older OS versions) and show a clear warning whenever a
+    // REM  transcript comes back suspiciously short for the recording length."
+    // REM  Order: SpeechAnalyzer + SpeechTranscriber on the phone (no length cap). If that cannot run — an older OS, a
+    // REM  language it does not offer, or its model could not be downloaded — the old recognizer runs: on the phone in
+    // REM  one pass when the phone supports it, otherwise in ~50-second slices so Apple's ~1-minute server cap can
+    // REM  never again cut a 21-minute take down to its first sentence.
     func transcribe(audioURL: URL) async {
         isTranscribing = true
         transcription = ""
         tokens = []
         errorMessage = nil
+        warningMessage = nil
         statusMessage = "Preparing transcription..."
         progress = 0
         audioLength = (try? await AVURLAsset(url: audioURL).load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil } ?? 0
         beginBackgroundTask()
 
-        guard let recognizer = speechRecognizer, recognizer.isAvailable else {
-            errorMessage = "Speech recognition not available"
-            isTranscribing = false
+        var heard: (text: String, tokens: [Token])?
+        var lastError: Error?
+
+        if #available(iOS 26, *) {
+            do {
+                statusMessage = "Transcribing on this iPhone..."
+                heard = try await transcribeWithAnalyzer(audioURL)
+            } catch {
+                lastError = error
+            }
+        }
+
+        if heard == nil {
+            do {
+                heard = try await transcribeWithRecognizer(audioURL)
+            } catch {
+                lastError = error
+            }
+        }
+
+        guard let heard else {
+            // REM  Say plainly that the recording is safe and where to retry — a bare "0" read as "lost".
+            let reason = lastError?.localizedDescription ?? "Speech recognition is not available"
+            errorMessage = "Transcription failed: \(reason). The recording is kept — open Recordings and tap Transcribe to try again."
+            statusMessage = ""
             endBackgroundTask(success: false)
+            isTranscribing = false
             return
         }
 
-        do {
-            statusMessage = "Transcribing..."
+        tokens = heard.tokens
+        transcription = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if transcription.isEmpty {
+            transcription = "(No speech detected)"
+        } else if Self.looksTruncated(words: transcription.split(whereSeparator: \.isWhitespace).count, seconds: audioLength) {
+            warningMessage = "This transcript looks short for a \(Self.spoken(audioLength)) recording — part of it may be missing. "
+                + "The recording is kept: open Recordings and tap Transcribe to try again."
+        }
+        statusMessage = "Transcription complete"
+        setProgress(1)
+        endBackgroundTask(success: true)
+        isTranscribing = false
+    }
 
-            // Create recognition request from audio file
-            let request = SFSpeechURLRecognitionRequest(url: audioURL)
-            // Partial results carry the timings heard so far — that is the progress bar.
-            request.shouldReportPartialResults = true
-            // REM  HIS REPORT, 2026-11-26 (TestFlight): a ~14-minute FaceTime call with Smitty saved as "0" — the
-            // REM  audio was fine (transcribed on the Mac afterwards). The request went to Apple's servers, which cap
-            // REM  each request at about a minute of audio. On device has no length cap — his word: "on device is
-            // REM  unlimited". So stay on the phone whenever the phone can do it.
-            // REM  (His question, same day: send one-minute slices to the server and splice them? Possible, as a
-            // REM  FALLBACK only — needs overlap at the cuts and shifted timings for speaker labels. Not built.)
-            if recognizer.supportsOnDeviceRecognition {
-                request.requiresOnDeviceRecognition = true
+    /// True when the words are far too few for the length. Conversation runs 100–160 words a minute; this only
+    /// fires under 10 a minute on takes longer than a minute and a half, so a quiet room does not cry wolf.
+    nonisolated static func looksTruncated(words: Int, seconds: TimeInterval) -> Bool {
+        guard seconds > 90 else { return false }
+        return Double(words) < (seconds / 60) * 10
+    }
+
+    nonisolated static func spoken(_ seconds: TimeInterval) -> String {
+        Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide, maximumUnitCount: 2))
+    }
+
+    // MARK: - iOS 26: SpeechAnalyzer, on the phone, no length cap
+
+    @available(iOS 26, *)
+    private func transcribeWithAnalyzer(_ url: URL) async throws -> (text: String, tokens: [Token]) {
+        guard SpeechTranscriber.isAvailable,
+              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) else {
+            throw AnalyzerUnavailable()
+        }
+        let transcriber = SpeechTranscriber(locale: locale,
+                                            transcriptionOptions: [],
+                                            reportingOptions: [],
+                                            attributeOptions: [.audioTimeRange])
+        // The language model lives on the phone; the first use downloads it once.
+        if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            statusMessage = "Downloading the speech model..."
+            try await install.downloadAndInstall()
+            statusMessage = "Transcribing on this iPhone..."
+        }
+
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let file = try AVAudioFile(forReading: url)
+        let length = audioLength
+
+        let collector = Task { @MainActor [weak self] () throws -> (String, [Token]) in
+            var text = ""
+            var words: [Token] = []
+            for try await result in transcriber.results {
+                let piece = String(result.text.characters)
+                text += piece
+                for run in result.text.runs {
+                    guard let range = run.audioTimeRange else { continue }
+                    let word = String(result.text[run.range].characters).trimmingCharacters(in: .whitespaces)
+                    guard !word.isEmpty else { continue }
+                    words.append(Token(text: word, start: range.start.seconds, end: range.end.seconds))
+                }
+                if length > 0, let self {
+                    let end = result.range.end.seconds
+                    if end.isFinite { self.setProgress(min(1, end / length)) }
+                }
             }
+            return (text, words)
+        }
 
-            // Perform recognition
+        do {
+            if let last = try await analyzer.analyzeSequence(from: file) {
+                try await analyzer.finalizeAndFinish(through: last)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+        } catch {
+            collector.cancel()
+            throw error
+        }
+        let (text, words) = try await collector.value
+        return (text, words)
+    }
+
+    private struct AnalyzerUnavailable: LocalizedError {
+        var errorDescription: String? { "On-device transcription is not available for this language" }
+    }
+
+    // MARK: - Fallback: SFSpeechRecognizer — one pass on the phone, or ~50-second slices on Apple's servers
+
+    private func transcribeWithRecognizer(_ url: URL) async throws -> (text: String, tokens: [Token]) {
+        guard let recognizer = speechRecognizer, recognizer.isAvailable else {
+            throw RecognizerUnavailable()
+        }
+        statusMessage = "Transcribing..."
+
+        // REM  HIS REPORT, 2026-11-26 (TestFlight): a ~14-minute FaceTime call with Smitty saved as "0" — the
+        // REM  audio was fine (transcribed on the Mac afterwards). The request went to Apple's servers, which cap
+        // REM  each request at about a minute of audio. On device has no length cap — his word: "on device is
+        // REM  unlimited". So stay on the phone whenever the phone can do it.
+        if recognizer.supportsOnDeviceRecognition {
+            let request = SFSpeechURLRecognitionRequest(url: url)
+            request.shouldReportPartialResults = true
+            request.requiresOnDeviceRecognition = true
             let result = try await recognizer.recognitionTask(with: request) { [weak self] partial in
                 guard let self, self.audioLength > 0, let last = partial.bestTranscription.segments.last else { return }
                 self.setProgress(min(1, (last.timestamp + last.duration) / self.audioLength))
             }
-
-            // Keep the timed segments BEFORE flattening to a string. Each
-            // SFTranscriptionSegment carries its own timestamp and duration; the
-            // formatted string carries neither.
-            tokens = result.bestTranscription.segments.map {
-                Token(text: $0.substring,
-                      start: $0.timestamp,
-                      end: $0.timestamp + $0.duration)
-            }
-
-            transcription = result.bestTranscription.formattedString
-            if transcription.isEmpty {
-                transcription = "(No speech detected)"
-            }
-            statusMessage = "Transcription complete"
-            setProgress(1)
-            endBackgroundTask(success: true)
-
-        } catch {
-            // REM  Say plainly that the recording is safe and where to retry — a bare "0" read as "lost".
-            errorMessage = "Transcription failed: \(error.localizedDescription). The recording is kept — open Earlier and tap Transcribe to try again."
-            statusMessage = ""
-            endBackgroundTask(success: false)
+            return (result.bestTranscription.formattedString, Self.tokens(of: result, offset: 0))
         }
 
-        isTranscribing = false
+        // REM  His question, 2026-11-26: "send one-minute slices to the server and splice them?" — built now as the
+        // REM  fallback (TK.008). Slices are 50 s, safely under the cap; each slice's timings are shifted by its start.
+        let sliceLength: TimeInterval = 50
+        let total = max(audioLength, 1)
+        var texts: [String] = []
+        var words: [Token] = []
+        var start: TimeInterval = 0
+        let asset = AVURLAsset(url: url)
+        while start < total {
+            let length = min(sliceLength, total - start)
+            let slice = try await Self.exportSlice(of: asset, from: start, length: length)
+            defer { try? FileManager.default.removeItem(at: slice) }
+            let request = SFSpeechURLRecognitionRequest(url: slice)
+            request.shouldReportPartialResults = false
+            if let result = try? await recognizer.recognitionTask(with: request) {
+                let text = result.bestTranscription.formattedString
+                if !text.isEmpty { texts.append(text) }
+                words += Self.tokens(of: result, offset: start)
+            }
+            start += length
+            setProgress(min(1, start / total))
+        }
+        return (texts.joined(separator: " "), words)
+    }
+
+    private struct RecognizerUnavailable: LocalizedError {
+        var errorDescription: String? { "Speech recognition not available" }
+    }
+
+    // Keep the timed segments BEFORE flattening to a string. Each SFTranscriptionSegment carries its own
+    // timestamp and duration; the formatted string carries neither.
+    private static func tokens(of result: SFSpeechRecognitionResult, offset: TimeInterval) -> [Token] {
+        result.bestTranscription.segments.map {
+            Token(text: $0.substring, start: offset + $0.timestamp, end: offset + $0.timestamp + $0.duration)
+        }
+    }
+
+    /// Cuts one slice of the take into its own temporary .m4a for a server request.
+    private static func exportSlice(of asset: AVURLAsset, from start: TimeInterval, length: TimeInterval) async throws -> URL {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("tk-slice-\(UUID().uuidString).m4a")
+        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw RecognizerUnavailable()
+        }
+        export.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
+                                       duration: CMTime(seconds: length, preferredTimescale: 600))
+        try await export.export(to: out, as: .m4a)
+        return out
     }
 
     private func setProgress(_ value: Double) {

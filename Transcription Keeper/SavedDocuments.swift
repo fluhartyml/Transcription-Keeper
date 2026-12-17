@@ -11,7 +11,6 @@
 // REM  saved document keeps its audio until it expires. Earlier Recordings lists both places.
 
 import Foundation
-import SwiftUI
 
 // The SavedDocument model itself lives in Transcription Keeper Shared/SharedText.swift, so the Share extension
 // writes the same type (B-031.4). Only the part that needs the app's own folders stays here.
@@ -106,63 +105,140 @@ enum TranscriptStore {
     static func expires(_ document: SavedDocument, days: Int) -> Date {
         document.changed.addingTimeInterval(Double(days) * 86_400)
     }
+
+    /// The saved document a take belongs to, if any.
+    static func document(containing fileName: String) -> SavedDocument? {
+        all().first { $0.audio.contains(fileName) }
+    }
+
+    // REM  TK.007, locked 2026 DEC 17: build 62 listed one 21:10 take twice in "Transcript 2026-12-16 12:00" with two
+    // REM  identical paragraphs — Transcribe on an Earlier row appended the same take to its own document again. The
+    // REM  enqueue fix stops new copies; this removes the ones already saved, once, when the app opens.
+    /// Removes a take listed twice in one document, and the repeated paragraph that came with it.
+    static func repairDuplicates() {
+        for var document in all() {
+            var seen = Set<String>()
+            let audio = document.audio.filter { seen.insert($0).inserted }
+            guard audio.count != document.audio.count else { continue }
+            var kept = Set<String>()
+            document.paragraphs = document.paragraphs.filter { kept.insert($0).inserted }
+            document.audio = audio
+            save(document)
+        }
+    }
+
+    /// Mirrors a document's text and recordings into its own folder in the app's iCloud Drive folder.
+    static func mirrorToICloud(_ document: SavedDocument) {
+        let urls = document.audioURLs
+        Task.detached(priority: .utility) {
+            ICloudFolder.mirror(name: document.name, text: document.text, audio: urls)
+        }
+    }
 }
 
-struct SavedDocumentsView: View {
-    /// Opens a saved document as the current one, to read, share or add paragraphs to.
-    let open: (SavedDocument) -> Void
-    @AppStorage(TranscriptStore.lifetimeKey) private var days = 7
-    @State private var documents: [SavedDocument] = []
-    @State private var confirmDelete: SavedDocument?
-    @Environment(\.dismiss) private var dismiss
+// MARK: - TK.006: Transcription Keeper's own iCloud Drive folder
 
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Picker("Delete after", selection: $days) {
-                        ForEach(TranscriptStore.lifetimes, id: \.days) { Text($0.label).tag($0.days) }
-                    }
-                    .font(.system(size: 18))
-                } footer: {
-                    Text("A document and its recordings are deleted this long after its last change.")
-                        .font(.system(size: 18))
-                }
-                if documents.isEmpty {
-                    Text("No saved documents.").font(.system(size: 18)).foregroundStyle(.secondary)
-                }
-                ForEach(documents) { document in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(document.name).font(.system(size: 20, weight: .semibold))
-                        Text(document.paragraphs.first ?? "")
-                            .font(.system(size: 18))
-                            .lineLimit(2)
-                            .foregroundStyle(.secondary)
-                        Text("\(document.paragraphs.count) paragraph\(document.paragraphs.count == 1 ? "" : "s") · deleted \(TranscriptStore.expires(document, days: days).formatted(date: .abbreviated, time: .shortened))")
-                            .font(.system(size: 18))
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            Button { dismiss(); open(document) } label: { Label("Open", systemImage: "doc.text") }
-                                .buttonStyle(.borderedProminent)
-                            Button(role: .destructive) { confirmDelete = document } label: { Label("Delete", systemImage: "trash") }
-                                .buttonStyle(.bordered)
-                        }
-                        .font(.system(size: 18))
-                    }
-                    .padding(.vertical, 6)
-                }
+// REM  TK.006, locked 2026 DEC 17: "Add the exclusive iCloud Drive container folder (NSUbiquitousContainers + iCloud
+// REM  Documents entitlement, matching your other NightGard apps) as the default save/export location." Exports used to
+// REM  land loose in the iCloud Drive root. Now every saved document is kept, as it is built, in iCloud Drive ›
+// REM  Transcription Keeper › <document name> — its text as a .txt and its recordings beside it — the way Image Producer
+// REM  keeps its files in its own iCloud Drive folder. Share still offers every other destination.
+enum ICloudFolder {
+    static let container = "iCloud.com.NightGard.Transcription-Keeper"
+
+    /// iCloud Drive › Transcription Keeper. Nil when iCloud Drive is off or signed out. Call off the main thread.
+    nonisolated static var documents: URL? {
+        guard let root = FileManager.default.url(forUbiquityContainerIdentifier: container) else { return nil }
+        let url = root.appendingPathComponent("Documents", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// Writes the document's text and copies any recording not already there. Quiet when iCloud is unavailable:
+    /// the local copy in the app is the record; this folder is where it can be found from Files and the Mac.
+    nonisolated static func mirror(name: String, text: String, audio: [URL]) {
+        guard let documents else { return }
+        let folder = documents.appendingPathComponent(name, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if !text.isEmpty {
+            try? text.write(to: folder.appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8)
+        }
+        for url in audio where FileManager.default.fileExists(atPath: url.path) {
+            let target = folder.appendingPathComponent(url.lastPathComponent)
+            if !FileManager.default.fileExists(atPath: target.path) {
+                try? FileManager.default.copyItem(at: url, to: target)
             }
-            .navigationTitle("Saved Documents")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .onAppear { TranscriptStore.receiveShared(); TranscriptStore.purgeExpired(); documents = TranscriptStore.all() }
-            .onChange(of: days) { TranscriptStore.purgeExpired(); documents = TranscriptStore.all() }
-            .alert("Delete this document and its recordings?", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
-                Button("Delete", role: .destructive) {
-                    if let confirmDelete { TranscriptStore.delete(confirmDelete) }
-                    documents = TranscriptStore.all()
-                }
-                Button("Cancel", role: .cancel) { }
+        }
+    }
+}
+
+// MARK: - One take, as the Recordings list shows it
+
+// REM  TK.003 + TK.009, locked 2026 DEC 17: "Your words: 'The saved and earlier transcripts aren't intuitive. I only made
+// REM  one recording'". Saved (documents) and Earlier (audio files) counted the same take twice. Now there is one list of
+// REM  takes, each saying which document it is in and whether it was Transcribed or is Audio Only.
+struct Take: Identifiable, Hashable {
+    let url: URL
+    /// When the take started — read from its file name, which is stamped at Record.
+    let started: Date?
+    /// When the file was finished.
+    let finished: Date?
+    let documentName: String?
+    let transcript: String?
+    var id: URL { url }
+    var fileName: String { url.lastPathComponent }
+    var isTranscribed: Bool { transcript != nil }
+
+    /// "TranscriptionKeeper-2026-12-16T17:39:34Z.m4a" → that instant.
+    static func startDate(of fileName: String) -> Date? {
+        let stamp = fileName.replacingOccurrences(of: "TranscriptionKeeper-", with: "")
+            .replacingOccurrences(of: ".m4a", with: "")
+        return ISO8601DateFormatter().date(from: stamp)
+    }
+
+    /// What one take said inside its document. New documents keep it per take; for ones saved by earlier builds it is
+    /// read by position when there is exactly one paragraph per take.
+    static func transcript(of fileName: String, in document: SavedDocument) -> String? {
+        if let text = document.takeText?[fileName] { return text }
+        guard let index = document.audio.firstIndex(of: fileName) else { return nil }
+        if document.audio.count == 1 { return document.paragraphs.isEmpty ? nil : document.text }
+        return document.paragraphs.count == document.audio.count ? document.paragraphs[index] : nil
+    }
+
+    /// Every take on this iPhone, newest first: the ones kept with a document, then any still in the temporary
+    /// folder that never joined one (a take that was never transcribed).
+    static func all() -> [Take] {
+        let fm = FileManager.default
+        func finished(_ url: URL) -> Date? {
+            (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+        }
+        var takes: [Take] = []
+        var known = Set<String>()
+        for document in TranscriptStore.all() {
+            for url in document.audioURLs where fm.fileExists(atPath: url.path) && known.insert(url.lastPathComponent).inserted {
+                takes.append(Take(url: url, started: startDate(of: url.lastPathComponent), finished: finished(url),
+                                  documentName: document.name, transcript: transcript(of: url.lastPathComponent, in: document)))
             }
+        }
+        let loose = [fm.temporaryDirectory, TranscriptStore.recordings].flatMap {
+            (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        }
+        for url in loose where url.lastPathComponent.hasPrefix("TranscriptionKeeper-") && url.pathExtension == "m4a"
+            && known.insert(url.lastPathComponent).inserted {
+            takes.append(Take(url: url, started: startDate(of: url.lastPathComponent), finished: finished(url),
+                              documentName: nil, transcript: nil))
+        }
+        return takes.sorted { ($0.started ?? $0.finished ?? .distantPast) > ($1.started ?? $1.finished ?? .distantPast) }
+    }
+
+    /// Removes the take's audio from this iPhone and from its document's list. Its words stay in the document.
+    static func delete(_ take: Take) {
+        try? FileManager.default.removeItem(at: take.url)
+        if var document = TranscriptStore.document(containing: take.fileName) {
+            document.audio.removeAll { $0 == take.fileName }
+            document.takeText?[take.fileName] = nil
+            document.changed = .now
+            TranscriptStore.save(document)
         }
     }
 }

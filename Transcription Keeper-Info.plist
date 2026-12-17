@@ -3,6 +3,8 @@
 <!--
   Merged into the generated Info.plist (GENERATE_INFOPLIST_FILE stays on). Only what build settings cannot say:
   an array. The wildcard lets each transcription submit its own continued-processing task (TranscriptionService).
+  NSUbiquitousContainers (TK.006, locked 2026 DEC 17): Transcription Keeper's own folder in iCloud Drive, so saved
+  documents and their recordings land there instead of loose in the iCloud Drive root (ICloudFolder, SavedDocuments.swift).
 -->
 <plist version="1.0">
 <dict>
@@ -10,5 +12,17 @@
 	<array>
 		<string>com.NightGard.Transcription-Keeper.transcribe.*</string>
 	</array>
+	<key>NSUbiquitousContainers</key>
+	<dict>
+		<key>iCloud.com.NightGard.Transcription-Keeper</key>
+		<dict>
+			<key>NSUbiquitousContainerIsDocumentScopePublic</key>
+			<true/>
+			<key>NSUbiquitousContainerName</key>
+			<string>Transcription Keeper</string>
+			<key>NSUbiquitousContainerSupportedFolderLevels</key>
+			<string>Any</string>
+		</dict>
+	</dict>
 </dict>
 </plist>

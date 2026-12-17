@@ -20,14 +20,20 @@ struct ContentView: View {
     @State private var queueRunning = false
     /// The saved copy of the document being built — nil until its first take (SavedDocuments.swift).
     @State private var currentDocument: SavedDocument?
-    @State private var showingSaved = false
+    /// TK.003: one Recordings list replaces Saved Documents and Earlier Recordings.
+    @State private var showingRecordings = false
     /// The document text as edited on the document screen.
     @State private var editText = ""
-    @State private var savedCount = 0
-    /// Takes still on this phone — the way back to one that never transcribed (EarlierRecordingsView).
-    @State private var earlierCount = 0
-    @State private var showingEarlier = false
+    /// Every take on this phone, counted once each (RecordingsView).
+    @State private var recordingsCount = 0
+    /// What the share sheet will send — captured when it opens, so it can never show another document's files.
+    @State private var sharePayload: SharePayload?
+    /// Share Audio with more than one take: pick one take or all of them (TK.009 (2)).
+    @State private var choosingAudio = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     // Results state
     @State private var lastRecordingURL: URL?
@@ -88,36 +94,15 @@ struct ContentView: View {
 
     /// The generic labels the last transcript actually used ("Speaker 1", "Speaker 2").
     @State private var detectedSpeakers: [String] = []
-    @State private var showingShareText = false
-    @State private var showingShareAudio = false
 
     private var mainColumn: some View {
         // REM  12, not 24. His report, 2026-10-28, on the 11 Pro: "everything is too spread out."
-        // REM  At 24 the Meeting column ran taller than the screen, fell into the scroll view,
-        // REM  and the hero and corner buttons sat scrolled off the top. Tighter gaps let it fit.
+        // REM  TK.001 + TK.002, locked 2026 DEC 17: on the iPhone 16e the Meeting tab pushed the red record button and
+        // REM  "Tap to Record" off the bottom, and scrolling to it slid the title under the clock and battery. The boxed
+        // REM  microphone hero (100 pt) and the large title are gone from this column: the title is the navigation bar's,
+        // REM  the (i) and Recordings are its buttons, and the system keeps all three clear of the status bar on every
+        // REM  iPhone. What is left — mode, meter, counter, record button — fits the 16e on both tabs without scrolling.
         VStack(spacing: 12) {
-            // Title
-            // ⛔ THE (i) LIVES BESIDE THE HERO, NOT AT THE TOP OF THE SCREEN.
-            //
-            // His instruction, 2026-09-14: "put it at the same level as the top of the
-            // hero" — after "i have a notch why put it all the way up there?"
-            //
-            // ⚠️ THAT QUESTION IS THE FIX. Two attempts fought the status bar instead of
-            // leaving it alone: a guessed padding (wrong on every other device), then a
-            // safe-area inset (correct in principle, and it still ended up under the
-            // notch on his 16e). A control docked to the top edge has to negotiate with
-            // whatever Apple put there — notch, Dynamic Island, or neither.
-            //
-            // Aligned to the hero image it never touches that region at all, so there is
-            // no geometry left to get wrong and nothing to re-tune per device.
-            ZStack(alignment: .topTrailing) {
-                heroImage
-                infoButton
-            }
-            .overlay(alignment: .topLeading) { cornerButtons }
-
-            titleText
-
             statusRow
 
             // Show results or recording UI
@@ -125,25 +110,29 @@ struct ContentView: View {
                 resultsView
             } else {
                 recordingView
+                documentRow
             }
 
             errorText
         }
-        .padding()
+        .padding(.horizontal)
+        .padding(.bottom)
     }
 
-    private var heroImage: some View { heroImage(size: 100) }
 
-    private func heroImage(size: CGFloat) -> some View {
-        Image("KnightMicWaveform")
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .cornerRadius(20)
-            .frame(maxWidth: .infinity)
-    }
 
     private var infoButton: some View {
+        Button {
+            showingAbout = true
+        } label: {
+            Label("About", systemImage: "info.circle")
+                .labelStyle(.iconOnly)
+        }
+        .accessibilityLabel("About Transcription Keeper")
+    }
+
+    /// The (i) on the wide layouts' rail, where there is no navigation bar — his 2026-10-26 placement.
+    private var railInfoButton: some View {
         Button {
             showingAbout = true
         } label: {
@@ -153,6 +142,97 @@ struct ContentView: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
+        .accessibilityLabel("About Transcription Keeper")
+    }
+
+    // REM  TK.002, his update 2026 DEC 17 (12:00 PM): "try flooding the main recording screen with the hero microphone
+    // REM  image as a full-bleed background image and tune from there", strictly within Apple's HIG. The boxed hero is
+    // REM  still gone from the column (TK.001 keeps that height); the same artwork now sits behind the whole screen as a
+    // REM  faint watermark over a tinted base — warm charcoal in Dark Mode, soft warm white in Light Mode — so every label
+    // REM  stays system-coloured (light on dark, dark on light) and well above 4.5:1. Increase Contrast or Reduce
+    // REM  Transparency removes the picture and leaves the plain system background. TUNING: the two opacities below.
+    private var heroWatermarkOpacity: Double { colorScheme == .dark ? 0.12 : 0.08 }
+
+    private var heroBaseColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.13, green: 0.10, blue: 0.09)   // warm charcoal, a breath of red-brown
+            : Color(red: 0.98, green: 0.96, blue: 0.95)   // soft warm white
+    }
+
+    @ViewBuilder
+    private var heroBackground: some View {
+        if colorSchemeContrast == .increased || reduceTransparency {
+            Color(uiColor: .systemBackground).ignoresSafeArea()
+        } else {
+            heroBaseColor
+                .overlay {
+                    // The artwork is dark line art on white. Multiply drops the white in Light Mode (dark lines on
+                    // warm white); in Dark Mode it is inverted and screened, so the black drops and the lines glow
+                    // faintly on charcoal. Either way no white box shows — only the microphone.
+                    Group {
+                        if colorScheme == .dark {
+                            Image("KnightMicWaveform").resizable().scaledToFill()
+                                .colorInvert()
+                                .blendMode(.screen)
+                        } else {
+                            Image("KnightMicWaveform").resizable().scaledToFill()
+                                .blendMode(.multiply)
+                        }
+                    }
+                    .saturation(0.4)
+                    .opacity(heroWatermarkOpacity)
+                }
+                .clipped()
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// TK.003 + TK.009 (4): one Recordings button for every take on this iPhone, counted once each.
+    private var recordingsButton: some View {
+        Button {
+            showingRecordings = true
+        } label: {
+            Label(recordingsCount > 0 ? "Recordings (\(recordingsCount))" : "Recordings", systemImage: "list.bullet")
+                .labelStyle(.titleOnly)
+        }
+        // Nothing changes under a held button: disabled, not hidden, while a take is being recorded.
+        .disabled(recorder.isSessionActive)
+        .accessibilityLabel(recordingsCount == 1 ? "Recordings, 1 recording" : "Recordings, \(recordingsCount) recordings")
+    }
+
+    /// The open document's recordings, counted once each (TK.009 (3)).
+    private var documentTakeCount: Int { Set(documentAudio.map(\.lastPathComponent)).count }
+
+    // REM  TK.009 (3), locked 2026 DEC 17: "Document (2)" counted PARAGRAPHS, so one take transcribed twice read as two
+    // REM  recordings. The button now names what it counts: its recordings.
+    private var documentLabel: String {
+        switch documentTakeCount {
+        case 0: return "Document"
+        case 1: return "Document · 1 Recording"
+        default: return "Document · \(documentTakeCount) Recordings"
+        }
+    }
+
+    private var hasDocument: Bool { !documentParagraphs.isEmpty || !documentAudio.isEmpty }
+
+    @ViewBuilder
+    private var documentButton: some View {
+        if hasDocument && !queueRunning && !recorder.isSessionActive {
+            Button { showingResults = true } label: {
+                Label(documentLabel, systemImage: "doc.text")
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    /// Always in the layout at one height, so the record button above it never moves.
+    private var documentRow: some View {
+        documentButton
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(height: 44)
+            .frame(maxWidth: .infinity)
     }
 
     // REM: one line, shrunk to fit. At his phone's larger text size the title
@@ -166,21 +246,22 @@ struct ContentView: View {
             .minimumScaleFactor(0.6)
     }
 
-    /// Shown only when takes are on this phone and none is being recorded, so nothing moves while a button is held.
-    @ViewBuilder
-    private var earlierButton: some View {
-        if earlierCount > 0 && !recorder.isSessionActive && !transcriptionService.isTranscribing {
-            Button { showingEarlier = true } label: {
-                Label("Earlier (\(earlierCount))", systemImage: "clock.arrow.circlepath")
-            }
-            .buttonStyle(.bordered)
-        }
-    }
 
     /// Transcribes an earlier take exactly as a new one is — same path, same results screen.
+    // REM  TK.007: a take that already belongs to a document opens THAT document and is transcribed again in place —
+    // REM  build 62 appended it to whatever document was open, which is how one take landed in its document twice.
     private func transcribeEarlier(_ url: URL) {
+        if let owner = TranscriptStore.document(containing: url.lastPathComponent), owner.name != currentDocument?.name {
+            currentDocument = owner
+            documentParagraphs = owner.paragraphs
+            documentAudio = owner.audioURLs
+        }
         showingResults = false
         enqueue(url)
+    }
+
+    private func refreshCounts() {
+        recordingsCount = Take.all().count
     }
 
     @ViewBuilder
@@ -189,7 +270,12 @@ struct ContentView: View {
             Text(error)
                 .font(.caption)
                 .foregroundStyle(.red)
-                .padding()
+                .padding(.horizontal)
+        } else if let warning = transcriptionService.warningMessage {
+            Label(warning, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .padding(.horizontal)
         }
     }
 
@@ -293,7 +379,7 @@ struct ContentView: View {
 
             if strip == 0 {
                 VStack(spacing: 16) {
-                    infoButton
+                    railInfoButton
                     if showsRecordControls {
                         stackedModePicker(width: 100)
                     }
@@ -316,7 +402,7 @@ struct ContentView: View {
                 // Into the strip: the overlay is laid out inside the safe area, and the
                 // strip is the trailing inset, so it moves right by exactly that inset.
                 VStack(spacing: 16) {
-                    infoButton
+                    railInfoButton
                         .offset(x: clockStripCentreCorrection)
                     if showsRecordControls {
                         recordControl(diameter: strip - 16, narrow: true)
@@ -351,8 +437,6 @@ struct ContentView: View {
                 documentStrip
                 errorText
                 Spacer(minLength: 0)
-                heroImage
-                Spacer(minLength: 0)
                 titleText
             }
         }
@@ -362,39 +446,6 @@ struct ContentView: View {
 
     private var showsRecordControls: Bool { !showingResults }
 
-    // REM  ONE DOCUMENT, MANY TAKES — HIS DESIGN 2026-10-27: "you stop but you want to record a moment after you stop
-    // REM  because you want to record separate paragraphs of the same book report" · "you want to share the whole book
-    // REM  report". So Record stays live after Stop; each take joins a queue and is transcribed in order, and each becomes
-    // REM  its own paragraph of one document. Share sends the whole document; New Document starts fresh.
-    // REM  And from his testers' report the same day ("didnt look obvious it was transcribing"): the strip says so in
-    // REM  words, with progress, and that the phone can be locked (the background task in TranscriptionService).
-    // REM  ⚠️ THE STRIP IS ALWAYS IN THE LAYOUT, FIXED HEIGHT — like the counter, so nothing moves under a held button.
-    // REM  THE CORNER — his, 2026-10-27, after "the earlier recordings button is so far down i had to scroll the top is
-    // REM  gone now": Meeting mode already fills an 11 Pro, so any row under the record button scrolls the hero away.
-    // REM  On an upright phone Document · Saved · Earlier sit in the empty corner beside the microphone, opposite the
-    // REM  (i), and the transcribing status takes the place of "Tap to Record". Nothing gets taller.
-    @ViewBuilder
-    private var cornerButtons: some View {
-        if !recorder.isSessionActive {
-            VStack(alignment: .leading, spacing: 4) {
-                if !documentParagraphs.isEmpty && !queueRunning {
-                    Button("Document \(documentParagraphs.count)") { showingResults = true }
-                        .buttonStyle(.borderedProminent)
-                }
-                if savedCount > 0 {
-                    Button("Saved \(savedCount)") { showingSaved = true }
-                        .buttonStyle(.bordered)
-                }
-                if earlierCount > 0 && !queueRunning {
-                    Button("Earlier \(earlierCount)") { showingEarlier = true }
-                        .buttonStyle(.bordered)
-                }
-            }
-            .font(.system(size: 18))
-            .controlSize(.small)
-            .fixedSize()
-        }
-    }
 
     /// A thin bar under the status line — drawn over the space below it, so it adds no height.
     @ViewBuilder
@@ -435,22 +486,15 @@ struct ContentView: View {
                 // REM  His, 2026-10-27: "earlier recordings should be up closer to the red button" · then "the earlier
                 // REM  recordings button is so far down i had to scroll the top is gone now". So ONE row, pinned to the top
                 // REM  of a shorter strip: Document · Saved · Earlier, short labels so all three fit an iPhone's width.
+                // TK.003: on the wide layouts (no navigation bar) Recordings sits beside Document, one button for both
+                // the old Saved and Earlier.
                 HStack(spacing: 8) {
-                    if !documentParagraphs.isEmpty {
-                        Button { showingResults = true } label: {
-                            Label("Document (\(documentParagraphs.count))", systemImage: "doc.text")
-                        }
-                        .buttonStyle(.borderedProminent)
+                    documentButton
+                    Button { showingRecordings = true } label: {
+                        Label(recordingsCount > 0 ? "Recordings (\(recordingsCount))" : "Recordings", systemImage: "list.bullet")
                     }
-                    if savedCount > 0 {
-                        Button { showingSaved = true } label: {
-                            Label("Saved (\(savedCount))", systemImage: "folder")
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    earlierButton
+                    .buttonStyle(.bordered)
                 }
-                .font(.system(size: 18))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             }
@@ -498,38 +542,59 @@ struct ContentView: View {
     }
 
     /// A finished take joins the queue. Record stays live; the queue transcribes one take at a time, in order.
+    // REM  ONE DOCUMENT, MANY TAKES — his design 2026-10-27: each take becomes its own paragraph of one document.
+    // REM  TK.007, locked 2026 DEC 17: "Re-transcribe in place automatically (replacing the existing paragraph rather
+    // REM  than duplicating the audio file or paragraph)". A take already in the document is not added again; its new
+    // REM  text replaces the paragraph it made before.
     private func enqueue(_ taken: URL) {
         // Saved with its document: out of the temporary folder, into the document's record.
         let url = TranscriptStore.keep(taken)
+        let name = url.lastPathComponent
         var document = currentDocument ?? SavedDocument(name: TranscriptStore.newName(), created: .now, changed: .now,
                                                         paragraphs: documentParagraphs, audio: [])
-        document.audio.append(url.lastPathComponent)
+        if !document.audio.contains(name) {
+            document.audio.append(name)
+        }
         document.changed = .now
         TranscriptStore.save(document)
         currentDocument = document
         lastRecordingURL = url
-        documentAudio.append(url)
+        if !documentAudio.contains(where: { $0.lastPathComponent == name }) {
+            documentAudio.append(url)
+        }
+        guard !takeQueue.contains(url) else { return }
         takeQueue.append(url)
         recorder.startMonitoring()
+        refreshCounts()
         guard !queueRunning else { return }
         queueRunning = true
         Task {
             while let next = takeQueue.first {
+                // What this take said last time, if it was transcribed before — the paragraph to replace.
+                let previous = currentDocument.flatMap { Take.transcript(of: next.lastPathComponent, in: $0) }
                 await transcribeAndSeparate(url: next)
                 let text = transcriptionService.transcription.trimmingCharacters(in: .whitespacesAndNewlines)
                 if transcriptionService.errorMessage == nil, !text.isEmpty, text != "(No speech detected)" {
-                    documentParagraphs.append(text)
+                    if let previous, let index = documentParagraphs.firstIndex(of: previous) {
+                        documentParagraphs[index] = text
+                    } else {
+                        documentParagraphs.append(text)
+                    }
                     if var document = currentDocument {
                         document.paragraphs = documentParagraphs
+                        var texts = document.takeText ?? [:]
+                        texts[next.lastPathComponent] = text
+                        document.takeText = texts
                         document.changed = .now
                         TranscriptStore.save(document)
+                        TranscriptStore.mirrorToICloud(document)
                         currentDocument = document
                     }
                 }
                 takeQueue.removeFirst()
             }
             transcriptionService.transcription = documentParagraphs.joined(separator: "\n\n")
-            savedCount = TranscriptStore.all().count
+            refreshCounts()
             queueRunning = false
         }
     }
@@ -596,8 +661,7 @@ struct ContentView: View {
 
             errorText
 
-            // His, 2026-10-26: sideways matches upright — hero, then the title under it.
-            heroImage(size: screenHeight >= 900 ? 400 : screenHeight / 6)
+            Spacer(minLength: 0)
             titleText
         }
         .padding()
@@ -626,6 +690,7 @@ struct ContentView: View {
         // clock and Wi-Fi in a column down the right side, which comes off the safe width —
         // measured inside it, the front screen (466 × 678 pt, 0.69) read as a regular
         // iPhone and kept the old layout. His screen, 2026-10-26, caught it.
+        NavigationStack {
         GeometryReader { geometry in
             let insets = geometry.safeAreaInsets
             let screenWidth = geometry.size.width + insets.leading + insets.trailing
@@ -635,7 +700,12 @@ struct ContentView: View {
                 wideLayout(screenHeight: screenHeight,
                            strip: screenHeight > screenWidth ? insets.trailing : 0,
                            topInset: insets.top)
+                    // The wide layouts keep his rail: the (i) under the clock strip, the record button by the thumb,
+                    // Recordings beside Document. No navigation bar there.
+                    .toolbar(.hidden, for: .navigationBar)
             } else {
+                // Fits on every current iPhone at the default text size; at the largest accessibility sizes the
+                // same column scrolls — under the navigation bar, never under the status bar (TK.001).
                 ViewThatFits(in: .vertical) {
                     mainColumn
                     ScrollView {
@@ -644,7 +714,15 @@ struct ContentView: View {
                     .scrollBounceBehavior(.basedOnSize)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle("Transcription Keeper")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { recordingsButton }
+                    ToolbarItem(placement: .topBarTrailing) { infoButton }
+                }
             }
+        }
+        .background { heroBackground }
         }
         // ⛔ THE CONTAINER MUST BE THE SCREEN, OR THE INSET RIDES THE CONTENT.
         //
@@ -682,41 +760,40 @@ struct ContentView: View {
         } message: {
             Text("Please enable microphone access in Settings to record audio.")
         }
-        .sheet(isPresented: $showingShareText) {
-            ShareSheet(items: [documentParagraphs.joined(separator: "\n\n")])
+        // REM  TK.007 + TK.009 (2): the sheet shares exactly what was chosen, captured when it opens.
+        .sheet(item: $sharePayload) { payload in
+            ShareSheet(items: payload.items)
         }
-        .sheet(isPresented: $showingShareAudio) {
-            if !documentAudio.isEmpty {
-                ShareSheet(items: documentAudio)
-            } else if let url = lastRecordingURL {
-                ShareSheet(items: [url])
+        .confirmationDialog(shareAudioTitle, isPresented: $choosingAudio, titleVisibility: .visible) {
+            Button("Share All \(shareableAudio.count) Recordings") { sharePayload = SharePayload(items: shareableAudio) }
+            ForEach(Array(shareableAudio.enumerated()), id: \.element) { index, url in
+                Button(takeTitle(url, number: index + 1)) { sharePayload = SharePayload(items: [url]) }
             }
+            Button("Cancel", role: .cancel) { }
         }
         .sheet(isPresented: $showingAbout) {
             AboutView()
         }
-        .sheet(isPresented: $showingEarlier, onDismiss: { earlierCount = EarlierRecording.all().count }) {
-            EarlierRecordingsView(transcribe: transcribeEarlier)
-        }
-        .onChange(of: recorder.isSessionActive, initial: true) { earlierCount = EarlierRecording.all().count }
-        .sheet(isPresented: $showingSaved, onDismiss: { savedCount = TranscriptStore.all().count }) {
-            SavedDocumentsView { document in
+        .sheet(isPresented: $showingRecordings, onDismiss: refreshCounts) {
+            RecordingsView(transcribe: transcribeEarlier) { document in
                 currentDocument = document
                 documentParagraphs = document.paragraphs
                 documentAudio = document.audioURLs
                 showingResults = true
             }
         }
+        .onChange(of: recorder.isSessionActive, initial: true) { refreshCounts() }
         .onAppear {
             TranscriptStore.receiveShared()
+            TranscriptStore.repairDuplicates()
             TranscriptStore.purgeExpired()
-            savedCount = TranscriptStore.all().count
+            refreshCounts()
         }
         // REM  B-031.4: "yes add share to transcription keeper too." A text shared while the app sat in the background
         // REM  is picked up when you come back to it, so Saved shows it without a relaunch.
         .onChange(of: scenePhase) {
             if scenePhase == .active, TranscriptStore.receiveShared() > 0 {
-                savedCount = TranscriptStore.all().count
+                refreshCounts()
             }
         }
         // His report, 2026-09-08: "the (i) is too small and squished under the battery."
@@ -1185,7 +1262,7 @@ struct ContentView: View {
     /// Share Text and Share Audio as one matched pair: same style, shape, size, one line each.
     @ViewBuilder
     private var shareButtons: some View {
-        Button(action: { showingShareText = true }) {
+        Button(action: { sharePayload = SharePayload(items: [documentParagraphs.joined(separator: "\n\n")]) }) {
             Label("Share Text", systemImage: "doc.text")
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -1200,8 +1277,10 @@ struct ContentView: View {
         // REM  B-031.4: a text shared into the app is a saved document with no recordings. Share Audio is
         // REM  left off for it rather than offered with nothing (or another document's audio) behind it.
         if !(currentDocument != nil && documentAudio.isEmpty) {
-            Button(action: { showingShareAudio = true }) {
-                Label("Share Audio", systemImage: "waveform")
+            // REM  TK.009 (2), locked 2026 DEC 17: Share Audio says how many files it sends, and with more than one take
+            // REM  asks which — one take, or all of them. Build 62 sent the same 21:10 file twice with no hint of either.
+            Button(action: shareAudio) {
+                Label(shareableAudio.count > 1 ? "Share Audio (\(shareableAudio.count))" : "Share Audio", systemImage: "waveform")
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
@@ -1212,8 +1291,32 @@ struct ContentView: View {
             // REM  Amber 01.001 (Michael, Dec 13: "2 looks optimized more than 3", "lock it please"): Share Audio is the
             // REM  same capsule as Share Text in every way, tint included, so the pair reads as one matched set.
             .tint(.blue)
-            .accessibilityLabel("Share audio")
+            .accessibilityLabel(shareableAudio.count > 1 ? "Share audio, \(shareableAudio.count) recordings" : "Share audio, 1 recording")
         }
+    }
+
+    /// The open document's recordings, each once, in the order they were made (TK.007: no file twice).
+    private var shareableAudio: [URL] {
+        var seen = Set<String>()
+        let audio = documentAudio.isEmpty ? (lastRecordingURL.map { [$0] } ?? []) : documentAudio
+        return audio.filter { seen.insert($0.lastPathComponent).inserted && FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    private var shareAudioTitle: String { "Share which recording?" }
+
+    private func shareAudio() {
+        let audio = shareableAudio
+        if audio.count > 1 {
+            choosingAudio = true
+        } else if !audio.isEmpty {
+            sharePayload = SharePayload(items: audio)
+        }
+    }
+
+    /// "Recording 2 · 11:39 AM" — the take's number in the document and when it started.
+    private func takeTitle(_ url: URL, number: Int) -> String {
+        guard let start = Take.startDate(of: url.lastPathComponent) else { return "Recording \(number)" }
+        return "Recording \(number) · " + start.formatted(date: .omitted, time: .shortened)
     }
 
     private var resultsView: some View {
@@ -1267,6 +1370,14 @@ struct ContentView: View {
             // REM  same weight. Now: the Share pair is one matched set (same style, same width, one line each) that
             // REM  stacks instead of wrapping at large text sizes; Record Next Paragraph is the only prominent button;
             // REM  New Document is the quiet one. Words never break mid-word.
+            // TK.008: a transcript far shorter than its recording says so here, next to the text it is about.
+            if let warning = transcriptionService.warningMessage {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal)
+            }
+
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { shareButtons }
                 VStack(spacing: 12) { shareButtons }
@@ -1346,6 +1457,12 @@ struct ContentView: View {
         let tenths = Int((duration.truncatingRemainder(dividingBy: 1)) * 10)
         return String(format: "%02d:%02d.%d", minutes, seconds, tenths)
     }
+}
+
+/// What one share sheet sends.
+struct SharePayload: Identifiable {
+    let id = UUID()
+    let items: [Any]
 }
 
 #Preview {

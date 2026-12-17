@@ -20,6 +20,10 @@ struct SavedDocument: Codable, Identifiable, Hashable {
     var paragraphs: [String]
     /// File names in TranscriptStore.recordings. Empty for a received text.
     var audio: [String]
+    /// Each take's own transcript, keyed by its file name in `audio` — so a take transcribed again replaces its
+    /// paragraph instead of adding a second copy (TK.007), and the Recordings list can show what each take said.
+    /// Optional so documents saved by earlier builds (and the Share extension) still decode.
+    var takeText: [String: String]? = nil
     var id: String { name }
     var text: String { paragraphs.joined(separator: "\n\n") }
 }
