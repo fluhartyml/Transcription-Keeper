@@ -62,11 +62,12 @@ struct FeedbackView: View {
 
                 TextEditor(text: $feedbackText)
                     .font(.body)
+                    .accessibilityLabel("Feedback message")
                     .frame(minHeight: 200)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
-                            .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+                            .stroke(AppColors.secondaryInk.opacity(0.4), lineWidth: 1)
                     )
                     .overlay(alignment: .topLeading) {
                         if feedbackText.isEmpty {
@@ -74,10 +75,11 @@ struct FeedbackView: View {
                                  ? "Describe what happened and what you expected..."
                                  : "Describe the feature you'd like to see...")
                                 .font(.body)
-                                .foregroundStyle(.secondary.opacity(0.5))
+                                .foregroundStyle(AppColors.secondaryInk)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 10)
                                 .allowsHitTesting(false)
+                                .accessibilityHidden(true)
                         }
                     }
 
@@ -94,10 +96,10 @@ struct FeedbackView: View {
                         Text("Send")
                             .font(.headline)
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(feedbackText.isEmpty ? AppColors.secondaryInk : .white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
-                    .background(feedbackText.isEmpty ? Color.secondary.opacity(0.3) : Color.accentColor)
+                    .background(feedbackText.isEmpty ? Color(uiColor: .secondarySystemFill) : AppColors.accessibleBlue)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .disabled(feedbackText.isEmpty)
@@ -105,6 +107,7 @@ struct FeedbackView: View {
                 Spacer()
             }
             .padding(16)
+            .tint(AppColors.accessibleBlue)
             .navigationTitle("Send Feedback")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

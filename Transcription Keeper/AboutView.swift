@@ -33,7 +33,7 @@ struct AboutView: View {
                                 .font(.headline)
                             Text(version)
                                 .font(.body)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppColors.secondaryInk)
 
                             // The standard: version, build number, short SHA, build time —
                             // all four readable OUT LOUD off the device by someone who
@@ -41,16 +41,16 @@ struct AboutView: View {
                             if BuildStamp.isStamped {
                                 Text("\(BuildStamp.commit) · \(BuildStamp.branch)")
                                     .font(.footnote.monospaced())
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(AppColors.secondaryInk)
                                 Text(BuildStamp.built)
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(AppColors.secondaryInk)
                             } else {
                                 // Not a blank — an answer. This binary predates stamping,
                                 // which makes it older than any stamped build.
                                 Text("unstamped build")
                                     .font(.footnote)
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(AppColors.audioOnlyOrange)
                             }
                         }
                     }
@@ -62,7 +62,8 @@ struct AboutView: View {
                         .font(.body)
                     Label("Engineered with Claude and Grok", systemImage: "cpu")
                         .font(.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColors.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Section {
@@ -82,6 +83,7 @@ struct AboutView: View {
                         .font(.body)
                 }
             }
+            .tint(AppColors.accessibleBlue)
             .sheet(isPresented: $showingFeedback) {
                 FeedbackView(appName: "Transcription Keeper")
             }

@@ -83,7 +83,7 @@ struct ContentView: View {
 
     private var statusTextColor: Color {
         guard recorder.isSessionActive else { return .clear }
-        return recorder.isCapturing ? .red : .orange
+        return recorder.isCapturing ? AppColors.accessibleRed : AppColors.audioOnlyOrange
     }
 
     /// "Listening..." is the widest of the three, so it is what holds the row open.
@@ -115,6 +115,17 @@ struct ContentView: View {
         // REM  the (i) and Recordings are its buttons, and the system keeps all three clear of the status bar on every
         // REM  iPhone. What is left — mode, meter, counter, record button — fits the 16e on both tabs without scrolling.
         VStack(spacing: 8) {
+            // REM  TK.021, locked 2026 DEC 17: "recordings and transcription keeper should not be on the same line."
+            // REM  Keep Recordings (N) and (i) in the top bar; place "Transcription Keeper" on its own line below.
+            if !showingResults {
+                Text("Transcription Keeper")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
+
             statusRow
 
             // Show results or recording UI
@@ -281,12 +292,12 @@ struct ContentView: View {
         if let error = recorder.errorMessage ?? transcriptionService.errorMessage {
             Text(error)
                 .font(.caption)
-                .foregroundStyle(.red)
+                .foregroundStyle(AppColors.accessibleRed)
                 .padding(.horizontal)
         } else if let warning = transcriptionService.warningMessage {
             Label(warning, systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(AppColors.audioOnlyOrange)
                 .padding(.horizontal)
         }
     }
@@ -321,6 +332,9 @@ struct ContentView: View {
                     .foregroundStyle(statusTextColor)
             }
         }
+        // REM  TK.023, locked 2026 DEC 17: keep the invisible status row out of VoiceOver and accessibility audits.
+        .opacity(transcriptionService.isTranscribing || recorder.isSessionActive ? 1 : 0)
+        .accessibilityHidden(!transcriptionService.isTranscribing && !recorder.isSessionActive)
         // ⚠️ NO FORCED HEIGHT. Clamping this to 22pt made ".headline" text draw OUTSIDE
         // its frame — SwiftUI overflows rather than shrinking — and "Listening..."
         // landed on top of the mode picker. His report: "listening appears over the
@@ -725,7 +739,6 @@ struct ContentView: View {
                     .scrollBounceBehavior(.basedOnSize)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle("Transcription Keeper")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { recordingsButton }
@@ -735,6 +748,7 @@ struct ContentView: View {
         }
         .background { heroBackground }
         }
+        .tint(AppColors.accessibleBlue)
         // ⛔ THE CONTAINER MUST BE THE SCREEN, OR THE INSET RIDES THE CONTENT.
         //
         // His report, 2026-09-14, on an iPhone 16e: "the (i) is under the battery and i can
@@ -886,7 +900,7 @@ struct ContentView: View {
                     // REM  system secondary label colour — readable on the tinted background in Light and Dark Mode — and
                     // REM  turn solid red only while a take is being kept, so idle and recording still look different.
                     counterText
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColors.secondaryInk)
                         .frame(minHeight: counterHeight)
                 }
             }
@@ -894,7 +908,7 @@ struct ContentView: View {
 
             Text("Session: \(formatDuration(recorder.sessionDuration))")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColors.secondaryInk)
         }
         .frame(minHeight: counterHeight + 28)
         .frame(maxWidth: .infinity)
@@ -907,8 +921,8 @@ struct ContentView: View {
 
     /// Red only while a take is actually being kept.
     private var counterColor: Color {
-        if willCancel { return .secondary }
-        return recorder.isSessionActive ? .red : .secondary
+        if willCancel { return AppColors.secondaryInk }
+        return recorder.isSessionActive ? AppColors.accessibleRed : AppColors.secondaryInk
     }
 
     private var durationDisplay: some View { counterStack }
@@ -974,7 +988,7 @@ struct ContentView: View {
         VStack(spacing: 8) {
             Text("Audio Level")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColors.secondaryInk)
 
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
@@ -1014,7 +1028,7 @@ struct ContentView: View {
             .fontWeight(transcribingLine == nil ? .regular : .semibold)
             .multilineTextAlignment(.center)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : (narrow ? 2 : 1))
-            .foregroundStyle(willCancel || transcribingLine != nil ? Color.red : Color.secondary)
+            .foregroundStyle(willCancel || transcribingLine != nil ? AppColors.accessibleRed : AppColors.secondaryInk)
             .frame(minHeight: narrow ? 30 : 18)
             .overlay(alignment: .bottom) { transcribingBar }
             .animation(.easeInOut(duration: 0.15), value: willCancel)
@@ -1173,7 +1187,7 @@ struct ContentView: View {
                      : "Labels are a guess you can correct afterwards.")
                     .font(.caption2)
                     .oneLineUnlessAccessibility()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColors.secondaryInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 30)
@@ -1209,7 +1223,7 @@ struct ContentView: View {
         VStack(spacing: 8) {
             Text("Audio Level")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColors.secondaryInk)
 
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
@@ -1245,7 +1259,7 @@ struct ContentView: View {
 
             Text("Sensitivity Threshold: \(Int(recorder.threshold * 100))%")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColors.secondaryInk)
         }
         .padding(.horizontal, 30)
     }
@@ -1288,7 +1302,7 @@ struct ContentView: View {
             .fontWeight(transcribingLine == nil ? .regular : .semibold)
             .multilineTextAlignment(.center)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : (narrow ? 2 : 1))
-            .foregroundStyle(transcribingLine == nil ? Color.secondary : Color.red)
+            .foregroundStyle(transcribingLine == nil ? AppColors.secondaryInk : AppColors.accessibleRed)
             .frame(minHeight: narrow ? 30 : nil)
             .overlay(alignment: .bottom) { transcribingBar }
     }
@@ -1303,13 +1317,10 @@ struct ContentView: View {
     private var shareButtons: some View {
         ShareLink(item: documentParagraphs.joined(separator: "\n\n")) {
             Label("Share Text", systemImage: "doc.text")
-                .oneLineUnlessAccessibility()
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
-        .tint(.blue)
+        .buttonStyle(AccessibleCapsuleButtonStyle(foreground: AppColors.accessibleBlue))
         .accessibilityLabel("Share text")
 
         // REM  B-031.4: a text shared into the app is a saved document with no recordings. Share Audio is
@@ -1324,19 +1335,15 @@ struct ContentView: View {
                     Button(action: shareAudio) { shareAudioLabel }
                 }
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            // REM  Amber 01.001 (Michael, Dec 13: "2 looks optimized more than 3", "lock it please"): Share Audio is the
-            // REM  same capsule as Share Text in every way, tint included, so the pair reads as one matched set.
-            .tint(.blue)
+            // REM  Amber 01.001 + TK.022: matched capsule pair with accessible Light Mode surface over the watermark.
+            .buttonStyle(AccessibleCapsuleButtonStyle(foreground: AppColors.accessibleBlue))
             .accessibilityLabel(shareableAudio.count > 1 ? "Share audio, \(shareableAudio.count) recordings" : "Share audio, 1 recording")
         }
     }
 
     private var shareAudioLabel: some View {
         Label(shareableAudio.count > 1 ? "Share Audio (\(shareableAudio.count))" : "Share Audio", systemImage: "waveform")
-            .oneLineUnlessAccessibility()
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity)
     }
 
@@ -1348,6 +1355,7 @@ struct ContentView: View {
             Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                 .frame(maxWidth: .infinity)
         }
+        .buttonStyle(AccessibleCapsuleButtonStyle(foreground: AppColors.accessibleBlue))
         .disabled(documentParagraphs.isEmpty)
         .accessibilityLabel(copied ? "Copied" : "Copy text")
 
@@ -1356,6 +1364,7 @@ struct ContentView: View {
                 Label("Re-transcribe", systemImage: "arrow.clockwise")
                     .frame(maxWidth: .infinity)
             }
+            .buttonStyle(AccessibleCapsuleButtonStyle(foreground: AppColors.accessibleBlue))
             .disabled(queueRunning || recorder.isSessionActive)
         }
 
@@ -1364,6 +1373,7 @@ struct ContentView: View {
                 Label("Delete", systemImage: "trash")
                     .frame(maxWidth: .infinity)
             }
+            .buttonStyle(AccessibleCapsuleButtonStyle(foreground: AppColors.accessibleRed))
             .disabled(queueRunning)
         }
     }
@@ -1425,16 +1435,31 @@ struct ContentView: View {
             // REM  in the order they were made (editing would reorder a list sorted by last change). Not while a take is
             // REM  still transcribing into this one.
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(currentDocument?.name ?? "Transcription")
-                        .font(.title3.weight(.semibold))
-                        .oneLineUnlessAccessibility()
-                    Spacer()
-                    if let place = documentPlace {
-                        Text("\(place.index + 1) of \(place.count)")
-                            .font(.body)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                // REM  TK.024, locked 2026 DEC 17: let the document title stack above "1 of 1" instead of clipping.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(currentDocument?.name ?? "Transcription")
+                            .font(.title3.weight(.semibold))
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 8)
+                        if let place = documentPlace {
+                            Text("\(place.index + 1) of \(place.count)")
+                                .font(.body)
+                                .monospacedDigit()
+                                .foregroundStyle(AppColors.secondaryInk)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(currentDocument?.name ?? "Transcription")
+                            .font(.title3.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let place = documentPlace {
+                            Text("\(place.index + 1) of \(place.count)")
+                                .font(.body)
+                                .monospacedDigit()
+                                .foregroundStyle(AppColors.secondaryInk)
+                        }
                     }
                 }
 
@@ -1485,9 +1510,6 @@ struct ContentView: View {
                 HStack(spacing: 12) { documentActions }
                 VStack(spacing: 12) { documentActions }
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .oneLineUnlessAccessibility()
             .padding(.horizontal)
 
             // New recording button — the main action, so the only prominent one.
@@ -1498,7 +1520,7 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
-            .tint(.red)
+            .tint(AppColors.accessibleRed)
             .accessibilityLabel("Record next paragraph")
             .padding(.horizontal)
 
@@ -1506,12 +1528,8 @@ struct ContentView: View {
                 Label("New Document", systemImage: "doc.badge.plus")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            // REM  Amber 01.001: New Document becomes the quieter gray bordered button at the bottom; Record Next
-            // REM  Paragraph stays the only bold red one. Apple HIG: one prominent action per screen.
-            .tint(.gray)
+            // REM  Amber 01.001 + TK.022: quieter bottom capsule with accessible Light Mode contrast over the watermark.
+            .buttonStyle(AccessibleCapsuleButtonStyle(foreground: .primary))
             .accessibilityLabel("New document")
             .padding(.horizontal)
             .disabled(queueRunning)
@@ -1589,4 +1607,68 @@ private struct OneLineUnlessAccessibility: ViewModifier {
 
 extension View {
     func oneLineUnlessAccessibility() -> some View { modifier(OneLineUnlessAccessibility()) }
+}
+
+
+/// High-contrast adaptive palette passing WCAG 4.5:1 in both Light Mode and Dark Mode (TK.022).
+enum AppColors {
+    static let secondaryInk = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.72, green: 0.72, blue: 0.75, alpha: 1.0)
+            : UIColor(red: 0.28, green: 0.28, blue: 0.31, alpha: 1.0)
+    })
+
+    static let transcribedGreen = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.25, green: 0.85, blue: 0.42, alpha: 1.0)
+            : UIColor(red: 0.08, green: 0.42, blue: 0.19, alpha: 1.0)
+    })
+
+    static let audioOnlyOrange = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1.0, green: 0.65, blue: 0.20, alpha: 1.0)
+            : UIColor(red: 0.64, green: 0.28, blue: 0.0, alpha: 1.0)
+    })
+
+    static let accessibleBlue = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.40, green: 0.70, blue: 1.0, alpha: 1.0)
+            : UIColor(red: 0.0, green: 0.34, blue: 0.78, alpha: 1.0)
+    })
+
+    static let accessibleRed = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1.0, green: 0.42, blue: 0.40, alpha: 1.0)
+            : UIColor(red: 0.75, green: 0.08, blue: 0.10, alpha: 1.0)
+    })
+
+    static let actionSurface = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.secondarySystemBackground
+            : UIColor.white
+    })
+
+    static let actionBorder = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.16)
+            : UIColor(white: 0.0, alpha: 0.14)
+    })
+}
+
+/// Capsule button surface that maintains >= 4.5:1 contrast over the hero watermark (TK.022).
+struct AccessibleCapsuleButtonStyle: ButtonStyle {
+    let foreground: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.medium))
+            .foregroundStyle(isEnabled ? foreground : AppColors.secondaryInk)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(AppColors.actionSurface, in: Capsule())
+            .overlay(Capsule().strokeBorder(AppColors.actionBorder, lineWidth: 1))
+            .opacity(configuration.isPressed ? 0.75 : 1.0)
+    }
 }

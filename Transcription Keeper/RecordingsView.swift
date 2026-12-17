@@ -75,6 +75,7 @@ struct RecordingsView: View {
                     }
                 } footer: {
                     Text("A document and its recordings are deleted this long after its last change.")
+                        .foregroundStyle(AppColors.secondaryInk)
                 }
 
                 // Privacy (Michael, 2026-12-17 1:45 PM): both off by default, so the app keeps everything on this iPhone
@@ -87,7 +88,7 @@ struct RecordingsView: View {
                                  ? "Copies of your documents and recordings are kept in iCloud Drive › Transcription Keeper."
                                  : "Off: documents and recordings are stored only on this iPhone.")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppColors.secondaryInk)
                         }
                     }
                     Toggle(isOn: $allowServerFallback) {
@@ -97,7 +98,7 @@ struct RecordingsView: View {
                                  ? "If on-device transcription isn't available, audio may be sent to Apple's servers."
                                  : "Off: transcription happens only on this iPhone; nothing is sent to Apple's servers.")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppColors.secondaryInk)
                         }
                     }
                 }
@@ -105,7 +106,7 @@ struct RecordingsView: View {
                 Section(takes.count == 1 ? "1 Recording" : "\(takes.count) Recordings") {
                     if takes.isEmpty {
                         Text("No recordings are on this iPhone.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColors.secondaryInk)
                     }
                     ForEach(takes) { take in
                         row(take)
@@ -144,6 +145,7 @@ struct RecordingsView: View {
             } message: {
                 Text("The audio is removed from this iPhone and can't be brought back. Its transcript stays in its document.")
             }
+            .tint(AppColors.accessibleBlue)
             .alert("Delete this document?", isPresented: Binding(get: { confirmDeleteText != nil },
                                                               set: { if !$0 { confirmDeleteText = nil } })) {
                 Button("Delete", role: .destructive) {
@@ -176,10 +178,15 @@ struct RecordingsView: View {
             Button {
                 player.toggle(take.url)
             } label: {
-                Image(systemName: player.playing == take.url ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.largeTitle)
-                    .symbolRenderingMode(.hierarchical)
-                    .frame(minWidth: 44, minHeight: 44)
+                ZStack {
+                    Color.clear
+                        .frame(minWidth: 44, minHeight: 44)
+                    Image(systemName: player.playing == take.url ? "stop.circle.fill" : "play.circle.fill")
+                        .font(.largeTitle)
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(player.playing == take.url ? "Stop" : "Play")
@@ -191,9 +198,10 @@ struct RecordingsView: View {
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right")
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(AppColors.secondaryInk)
                             .accessibilityHidden(true)
                     }
+                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -201,13 +209,19 @@ struct RecordingsView: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     takeDetails(take)
+                    // REM  TK.025, locked 2026 DEC 17: .controlSize(.large) guarantees >= 44 pt hit target on the button itself.
                     ViewThatFits(in: .horizontal) {
-                        Button("Transcribe", systemImage: "text.bubble") { transcribeTake(take) }
-                            .labelStyle(.titleAndIcon)
-                        Button("Transcribe") { transcribeTake(take) }
+                        Button { transcribeTake(take) } label: {
+                            Label("Transcribe", systemImage: "text.bubble")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        Button { transcribeTake(take) } label: {
+                            Text("Transcribe")
+                        }
                     }
                     .buttonStyle(.borderedProminent)
-                    .frame(minHeight: 44)
+                    .controlSize(.large)
+                    .tint(AppColors.accessibleBlue)
                 }
             }
         }
@@ -234,14 +248,14 @@ struct RecordingsView: View {
             Text(details(take))
                 .font(.subheadline)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColors.secondaryInk)
             // REM  TK.012, locked 2026 DEC 17: every name starts "Transcript 2026-", so one clipped line hid the part
             // REM  that tells takes apart. Two lines show the whole date and time at his text size.
             if let name = take.documentName {
                 Label(name, systemImage: "doc.text")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .foregroundStyle(AppColors.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             statusBadge(take)
             if let transcript = take.transcript {
@@ -270,11 +284,11 @@ struct RecordingsView: View {
         if take.isTranscribed {
             Label("Transcribed", systemImage: "checkmark.circle.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.green)
+                .foregroundStyle(AppColors.transcribedGreen)
         } else {
             Label("Audio Only", systemImage: "waveform")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(AppColors.audioOnlyOrange)
         }
     }
 
@@ -307,10 +321,10 @@ struct RecordingsView: View {
             Text(document.paragraphs.first ?? "")
                 .font(.subheadline)
                 .lineLimit(2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColors.secondaryInk)
             Text("Deleted \(TranscriptStore.expires(document, days: days).formatted(date: .abbreviated, time: .shortened))")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColors.secondaryInk)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .trailing) {
