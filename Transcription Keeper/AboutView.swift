@@ -30,9 +30,9 @@ struct AboutView: View {
                             .cornerRadius(12)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Transcription Keeper")
-                                .font(.system(size: 18, weight: .semibold))
+                                .font(.headline)
                             Text(version)
-                                .font(.system(size: 18))
+                                .font(.body)
                                 .foregroundStyle(.secondary)
 
                             // The standard: version, build number, short SHA, build time —
@@ -40,16 +40,16 @@ struct AboutView: View {
                             // cannot see Xcode. That is the whole point of it existing.
                             if BuildStamp.isStamped {
                                 Text("\(BuildStamp.commit) · \(BuildStamp.branch)")
-                                    .font(.system(size: 14, design: .monospaced))
+                                    .font(.footnote.monospaced())
                                     .foregroundStyle(.secondary)
                                 Text(BuildStamp.built)
-                                    .font(.system(size: 14))
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                             } else {
                                 // Not a blank — an answer. This binary predates stamping,
                                 // which makes it older than any stamped build.
                                 Text("unstamped build")
-                                    .font(.system(size: 14))
+                                    .font(.footnote)
                                     .foregroundStyle(.orange)
                             }
                         }
@@ -59,9 +59,9 @@ struct AboutView: View {
 
                 Section {
                     Label("Michael Lee Fluharty", systemImage: "person.fill")
-                        .font(.system(size: 18))
-                    Label("Engineered with Claude by Anthropic", systemImage: "cpu")
-                        .font(.system(size: 18))
+                        .font(.body)
+                    Label("Engineered with Claude and Grok", systemImage: "cpu")
+                        .font(.body)
                         .foregroundStyle(.secondary)
                 }
 
@@ -70,7 +70,7 @@ struct AboutView: View {
                         showingFeedback = true
                     } label: {
                         Label("Send Feedback", systemImage: "envelope.fill")
-                            .font(.system(size: 18))
+                            .font(.body)
                     }
                 }
             }
@@ -79,7 +79,7 @@ struct AboutView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
-                        .font(.system(size: 18))
+                        .font(.body)
                 }
             }
             .sheet(isPresented: $showingFeedback) {

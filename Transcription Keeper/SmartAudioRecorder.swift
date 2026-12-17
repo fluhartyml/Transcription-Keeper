@@ -130,7 +130,7 @@ class SmartAudioRecorder: NSObject {
 
     private func startMonitoringMeters() {
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.updateMonitorLevel()
             }
         }
@@ -243,7 +243,7 @@ class SmartAudioRecorder: NSObject {
     private func startMetering() {
         // Update levels 20 times per second for smooth UI
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.updateLevel()
             }
         }
@@ -285,7 +285,7 @@ class SmartAudioRecorder: NSObject {
             // Use grace period before marking as not capturing
             if gracePeriodTimer == nil {
                 gracePeriodTimer = Timer.scheduledTimer(withTimeInterval: gracePeriod, repeats: false) { [weak self] _ in
-                    Task { @MainActor in
+                    MainActor.assumeIsolated {
                         guard let self = self, self.isSessionActive else { return }
                         if self.currentLevel < self.threshold {
                             self.isCapturing = false
@@ -298,7 +298,7 @@ class SmartAudioRecorder: NSObject {
 
     private func startDurationTimer() {
         durationTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 guard let self = self, self.isSessionActive else { return }
                 self.sessionDuration += 0.1
                 if self.isCapturing {

@@ -34,6 +34,7 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     // Results state
     @State private var lastRecordingURL: URL?
@@ -49,6 +50,17 @@ struct ContentView: View {
     @AppStorage("usePushToTalk") private var usePushToTalk = true
 
     @State private var isTalking = false
+
+    // REM  TK.014 + TK.015, locked 2026 DEC 17: the counter is a Dynamic Type size now (48 pt at the default text size,
+    // REM  capped so it never pushes the record button off the 16e), and the rows around it use minHeight, not height.
+    @ScaledMetric(relativeTo: .largeTitle) private var scaledCounterSize: CGFloat = 48
+    private var counterSize: CGFloat { min(scaledCounterSize, 64) }
+    private var counterHeight: CGFloat { counterSize * 58 / 48 }
+
+    // TK.011: the opened transcript's own Copy / Re-transcribe / Delete.
+    @State private var copied = false
+    @State private var choosingRetranscribe = false
+    @State private var confirmingDeleteDocument = false
 
     /// Squelch's setting, held while push to talk borrows the gate. Zeroing the threshold
     /// and not putting it back would hand the slider back to him sitting at 0.
@@ -102,7 +114,7 @@ struct ContentView: View {
         // REM  microphone hero (100 pt) and the large title are gone from this column: the title is the navigation bar's,
         // REM  the (i) and Recordings are its buttons, and the system keeps all three clear of the status bar on every
         // REM  iPhone. What is left — mode, meter, counter, record button — fits the 16e on both tabs without scrolling.
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
             statusRow
 
             // Show results or recording UI
@@ -137,7 +149,7 @@ struct ContentView: View {
             showingAbout = true
         } label: {
             Image(systemName: "info.circle")
-                .font(.system(size: 30, weight: .regular))
+                .font(.title)
                 .foregroundStyle(.secondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
@@ -228,10 +240,10 @@ struct ContentView: View {
 
     /// Always in the layout at one height, so the record button above it never moves.
     private var documentRow: some View {
+        // REM  TK.013, locked 2026 DEC 17: back to the 44 pt minimum touch target (build 65's compact pass had made it 32).
         documentButton
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .frame(height: 44)
+            .oneLineUnlessAccessibility()
+            .frame(minHeight: 44)
             .frame(maxWidth: .infinity)
     }
 
@@ -473,15 +485,14 @@ struct ContentView: View {
                 Text(takeQueue.count > 1
                      ? "Transcribing paragraph \(documentParagraphs.count + 1) · \(takeQueue.count - 1) waiting"
                      : "Transcribing paragraph \(documentParagraphs.count + 1)")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.title3.weight(.semibold))
                 ProgressView(value: transcriptionService.progress)
                     .tint(.red)
                     .padding(.horizontal, 24)
                 Text("Keep recording, or lock your iPhone.")
-                    .font(.system(size: 18))
+                    .font(.body)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .oneLineUnlessAccessibility()
             } else if !recorder.isSessionActive {
                 // REM  His, 2026-10-27: "earlier recordings should be up closer to the red button" · then "the earlier
                 // REM  recordings button is so far down i had to scroll the top is gone now". So ONE row, pinned to the top
@@ -495,11 +506,10 @@ struct ContentView: View {
                     }
                     .buttonStyle(.bordered)
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .oneLineUnlessAccessibility()
             }
         }
-        .frame(height: 72, alignment: .top)
+        .frame(minHeight: 72, alignment: .top)
         .frame(maxWidth: .infinity)
     }
 
@@ -537,6 +547,7 @@ struct ContentView: View {
             document.paragraphs = paragraphs
             document.changed = .now
             TranscriptStore.save(document)
+            TranscriptStore.mirrorToICloud(document)
             currentDocument = document
         }
     }
@@ -771,6 +782,18 @@ struct ContentView: View {
             }
             Button("Cancel", role: .cancel) { }
         }
+        .confirmationDialog("Re-transcribe which recording?", isPresented: $choosingRetranscribe, titleVisibility: .visible) {
+            ForEach(Array(shareableAudio.enumerated()), id: \.element) { index, url in
+                Button(takeTitle(url, number: index + 1)) { transcribeEarlier(url) }
+            }
+            Button("Cancel", role: .cancel) { }
+        }
+        .alert("Delete this document?", isPresented: $confirmingDeleteDocument) {
+            Button("Delete", role: .destructive) { deleteCurrentDocument() }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("The document and its recordings are removed from this iPhone and can't be brought back.")
+        }
         .sheet(isPresented: $showingAbout) {
             AboutView()
         }
@@ -849,7 +872,7 @@ struct ContentView: View {
                     // counter makes the pt button slide down."
                     counterText
                         .foregroundStyle(counterColor)
-                        .frame(height: 58)
+                        .frame(minHeight: counterHeight)
                 } else {
                     // Glass in the shape of the glyphs: the effect is masked BY the text,
                     // so the numerals themselves are the window rather than sitting on one.
@@ -858,30 +881,28 @@ struct ContentView: View {
                     // background glass has nothing to bend and the counter vanished (seen
                     // on the iPhone Duo simulator, 2026-10-26). Same place, same size —
                     // nothing moves.
-                    ZStack {
-                        counterText
-                            .foregroundStyle(.tertiary)
-                        Rectangle()
-                            .fill(.clear)
-                            .glassEffect(in: .rect(cornerRadius: 0))
-                            .mask { counterText }
-                    }
-                    .frame(height: 58)
+                    // REM  Build 64 check, 2026-12-17 1:07 PM, Michael's iPhone 16e: over the flooded microphone art the
+                    // REM  idle glass counter was too faint to read in Light Mode. Idle numerals are now drawn in the
+                    // REM  system secondary label colour — readable on the tinted background in Light and Dark Mode — and
+                    // REM  turn solid red only while a take is being kept, so idle and recording still look different.
+                    counterText
+                        .foregroundStyle(.secondary)
+                        .frame(minHeight: counterHeight)
                 }
             }
-            .frame(height: 58)
+            .frame(minHeight: counterHeight)
 
             Text("Session: \(formatDuration(recorder.sessionDuration))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .frame(height: 86)
+        .frame(minHeight: counterHeight + 28)
         .frame(maxWidth: .infinity)
     }
 
     private var counterText: Text {
         Text(formatDuration(recorder.capturedDuration))
-            .font(.system(size: 48, weight: .light, design: .monospaced))
+            .font(.system(size: counterSize, weight: .light, design: .monospaced))
     }
 
     /// Red only while a take is actually being kept.
@@ -992,9 +1013,9 @@ struct ContentView: View {
             .font(narrow ? .caption2 : .caption)
             .fontWeight(transcribingLine == nil ? .regular : .semibold)
             .multilineTextAlignment(.center)
-            .lineLimit(narrow ? 2 : 1)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : (narrow ? 2 : 1))
             .foregroundStyle(willCancel || transcribingLine != nil ? Color.red : Color.secondary)
-            .frame(height: narrow ? 30 : 18)
+            .frame(minHeight: narrow ? 30 : 18)
             .overlay(alignment: .bottom) { transcribingBar }
             .animation(.easeInOut(duration: 0.15), value: willCancel)
     }
@@ -1038,6 +1059,15 @@ struct ContentView: View {
                     endTalking(cancelled: willCancel)
                 }
         )
+        // REM  TK.017, locked 2026 DEC 17: VoiceOver cannot press and hold a drag gesture, so the button is one element
+        // REM  named Record / Stop whose double-tap starts the take and a second double-tap keeps it.
+        .accessibilityElement()
+        .accessibilityLabel(isTalking ? "Stop" : "Record")
+        .accessibilityHint(isTalking ? "Double-tap to stop and keep this take." : "Push to talk. Double-tap to start recording.")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            if isTalking { endTalking(cancelled: false) } else { beginTalking() }
+        }
         .disabled(transcriptionService.isTranscribing)
     }
 
@@ -1136,11 +1166,13 @@ struct ContentView: View {
                 Stepper(value: $expectedSpeakers, in: 1...8) {
                     Text(expectedSpeakers == 1 ? "Just me talking" : "\(expectedSpeakers) people talking")
                         .font(.subheadline)
+                        .oneLineUnlessAccessibility()
                 }
                 Text(expectedSpeakers == 1
                      ? "Speakers will not be separated."
                      : "Labels are a guess you can correct afterwards.")
                     .font(.caption2)
+                    .oneLineUnlessAccessibility()
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1150,9 +1182,12 @@ struct ContentView: View {
         }
     }
 
+    // REM  Build 64 check, 2026-12-17, Michael's iPhone 16e at his larger text size: "8 people talking" and its caption
+    // REM  wrapped to two lines each and Meeting scrolled. Tighter gaps (6, not 12) between meter, speakers, counter and
+    // REM  record button, and labels kept on one line, so Meeting fits like PTT; at accessibility sizes it still scrolls.
     private var classicRecordingView: some View {
-        VStack(spacing: 12) {
-            Spacer()
+        VStack(spacing: 6) {
+            Spacer(minLength: 4)
 
             classicMeter
 
@@ -1165,7 +1200,7 @@ struct ContentView: View {
 
             classicRecordControl
 
-            Spacer()
+            Spacer(minLength: 4)
         }
     }
 
@@ -1240,6 +1275,7 @@ struct ContentView: View {
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(recorder.isSessionActive ? "Stop" : "Record")
             .disabled(transcriptionService.isTranscribing)
 
             if !narrow { classicRecordText(narrow: false) }
@@ -1251,21 +1287,23 @@ struct ContentView: View {
             .font(narrow ? .caption2 : .caption)
             .fontWeight(transcribingLine == nil ? .regular : .semibold)
             .multilineTextAlignment(.center)
-            .lineLimit(narrow ? 2 : 1)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : (narrow ? 2 : 1))
             .foregroundStyle(transcribingLine == nil ? Color.secondary : Color.red)
-            .frame(height: narrow ? 30 : nil)
+            .frame(minHeight: narrow ? 30 : nil)
             .overlay(alignment: .bottom) { transcribingBar }
     }
 
     // MARK: - Results View
 
     /// Share Text and Share Audio as one matched pair: same style, shape, size, one line each.
+    // REM  TK.018, locked 2026 DEC 17: Apple's ShareLink wherever what is shared is known when the button is drawn — the
+    // REM  text, or a document's one recording. The UIActivityViewController wrapper stays only behind "Share which
+    // REM  recording?", where the file is chosen at tap time.
     @ViewBuilder
     private var shareButtons: some View {
-        Button(action: { sharePayload = SharePayload(items: [documentParagraphs.joined(separator: "\n\n")]) }) {
+        ShareLink(item: documentParagraphs.joined(separator: "\n\n")) {
             Label("Share Text", systemImage: "doc.text")
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .oneLineUnlessAccessibility()
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
@@ -1279,11 +1317,12 @@ struct ContentView: View {
         if !(currentDocument != nil && documentAudio.isEmpty) {
             // REM  TK.009 (2), locked 2026 DEC 17: Share Audio says how many files it sends, and with more than one take
             // REM  asks which — one take, or all of them. Build 62 sent the same 21:10 file twice with no hint of either.
-            Button(action: shareAudio) {
-                Label(shareableAudio.count > 1 ? "Share Audio (\(shareableAudio.count))" : "Share Audio", systemImage: "waveform")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity)
+            Group {
+                if shareableAudio.count == 1, let url = shareableAudio.first {
+                    ShareLink(item: url) { shareAudioLabel }
+                } else {
+                    Button(action: shareAudio) { shareAudioLabel }
+                }
             }
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
@@ -1293,6 +1332,65 @@ struct ContentView: View {
             .tint(.blue)
             .accessibilityLabel(shareableAudio.count > 1 ? "Share audio, \(shareableAudio.count) recordings" : "Share audio, 1 recording")
         }
+    }
+
+    private var shareAudioLabel: some View {
+        Label(shareableAudio.count > 1 ? "Share Audio (\(shareableAudio.count))" : "Share Audio", systemImage: "waveform")
+            .oneLineUnlessAccessibility()
+            .frame(maxWidth: .infinity)
+    }
+
+    // REM  TK.011, locked 2026 DEC 17: the opened transcript carries its own labeled actions — Share (above), Copy,
+    // REM  Re-transcribe and Delete — so the Recordings list needs no ⋯ menu at all.
+    @ViewBuilder
+    private var documentActions: some View {
+        Button(action: copyText) {
+            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .frame(maxWidth: .infinity)
+        }
+        .disabled(documentParagraphs.isEmpty)
+        .accessibilityLabel(copied ? "Copied" : "Copy text")
+
+        if !shareableAudio.isEmpty {
+            Button(action: retranscribe) {
+                Label("Re-transcribe", systemImage: "arrow.clockwise")
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(queueRunning || recorder.isSessionActive)
+        }
+
+        if currentDocument != nil {
+            Button(role: .destructive) { confirmingDeleteDocument = true } label: {
+                Label("Delete", systemImage: "trash")
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(queueRunning)
+        }
+    }
+
+    private func copyText() {
+        UIPasteboard.general.string = documentParagraphs.joined(separator: "\n\n")
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
+    }
+
+    /// One recording: transcribed again in place. More than one: asks which, like Share Audio.
+    private func retranscribe() {
+        let audio = shareableAudio
+        if audio.count > 1 {
+            choosingRetranscribe = true
+        } else if let url = audio.first {
+            transcribeEarlier(url)
+        }
+    }
+
+    private func deleteCurrentDocument() {
+        if let document = currentDocument { TranscriptStore.delete(document) }
+        startNewRecording()
+        refreshCounts()
     }
 
     /// The open document's recordings, each once, in the order they were made (TK.007: no file twice).
@@ -1329,20 +1427,19 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(currentDocument?.name ?? "Transcription")
-                        .font(.system(size: 20, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .font(.title3.weight(.semibold))
+                        .oneLineUnlessAccessibility()
                     Spacer()
                     if let place = documentPlace {
                         Text("\(place.index + 1) of \(place.count)")
-                            .font(.system(size: 18))
+                            .font(.body)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 TextEditor(text: $editText)
-                    .font(.system(size: 18))
+                    .font(.body)
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 160, maxHeight: 320)
                     .padding(8)
@@ -1382,6 +1479,15 @@ struct ContentView: View {
                 HStack(spacing: 12) { shareButtons }
                 VStack(spacing: 12) { shareButtons }
             }
+            .padding(.horizontal)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { documentActions }
+                VStack(spacing: 12) { documentActions }
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .oneLineUnlessAccessibility()
             .padding(.horizontal)
 
             // New recording button — the main action, so the only prominent one.
@@ -1467,4 +1573,20 @@ struct SharePayload: Identifiable {
 
 #Preview {
     ContentView()
+}
+
+// REM  TK.016, locked 2026 DEC 17: one line, shrunk a little, at the standard and larger text sizes so the 16e does not
+// REM  scroll; at the accessibility sizes the label wraps instead of shrinking against the size he chose.
+private struct OneLineUnlessAccessibility: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func body(content: Content) -> some View {
+        content
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+            .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.8)
+    }
+}
+
+extension View {
+    func oneLineUnlessAccessibility() -> some View { modifier(OneLineUnlessAccessibility()) }
 }

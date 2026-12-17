@@ -56,11 +56,12 @@ struct RecordingsView: View {
     let open: (SavedDocument) -> Void
 
     @AppStorage(TranscriptStore.lifetimeKey) private var days = 7
+    @AppStorage(TranscriptStore.syncToICloudKey) private var syncToICloud = false
+    @AppStorage(TranscriptionService.serverFallbackKey) private var allowServerFallback = false
     @State private var takes: [Take] = []
     @State private var texts: [SavedDocument] = []
     @State private var lengths: [URL: TimeInterval] = [:]
     @State private var player = TakePlayer()
-    @State private var sharing: Take?
     @State private var confirmDelete: Take?
     @State private var confirmDeleteText: SavedDocument?
     @Environment(\.dismiss) private var dismiss
@@ -74,6 +75,31 @@ struct RecordingsView: View {
                     }
                 } footer: {
                     Text("A document and its recordings are deleted this long after its last change.")
+                }
+
+                // Privacy (Michael, 2026-12-17 1:45 PM): both off by default, so the app keeps everything on this iPhone
+                // and transcribes on it unless he turns one on.
+                Section("Privacy & Storage") {
+                    Toggle(isOn: $syncToICloud) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sync to iCloud Drive")
+                            Text(syncToICloud
+                                 ? "Copies of your documents and recordings are kept in iCloud Drive › Transcription Keeper."
+                                 : "Off: documents and recordings are stored only on this iPhone.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Toggle(isOn: $allowServerFallback) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Allow Apple Server Transcription Fallback")
+                            Text(allowServerFallback
+                                 ? "If on-device transcription isn't available, audio may be sent to Apple's servers."
+                                 : "Off: transcription happens only on this iPhone; nothing is sent to Apple's servers.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
 
                 Section(takes.count == 1 ? "1 Recording" : "\(takes.count) Recordings") {
@@ -102,7 +128,8 @@ struct RecordingsView: View {
             .onAppear(perform: reload)
             .onDisappear { player.stop() }
             .onChange(of: days) { reload() }
-            .sheet(item: $sharing) { take in ShareSheet(items: [take.url]) }
+            // Turned on: copy what is already saved into the iCloud Drive folder now, not only the next document.
+            .onChange(of: syncToICloud) { if syncToICloud { TranscriptStore.mirrorAllToICloud() } }
             .alert("Delete this recording?", isPresented: Binding(get: { confirmDelete != nil },
                                                                set: { if !$0 { confirmDelete = nil } })) {
                 Button("Delete", role: .destructive) {
@@ -138,67 +165,57 @@ struct RecordingsView: View {
 
     // MARK: - A take
 
+    // REM  TK.010 + TK.011, locked 2026 DEC 17 — his words: "i dont like them can you find a way not to have them while
+    // REM  complying with HIG?" (the ⋯ menu). No ⋯ anywhere in this list. A transcribed row is one tap target with the
+    // REM  standard disclosure chevron and opens its transcript, where Share, Copy, Re-transcribe and Delete are labeled
+    // REM  buttons. An audio-only row has one Transcribe button that never truncates. Play stays on the left. Share Audio
+    // REM  and Delete are the standard left-swipe actions (VoiceOver offers them as actions on the row).
     private func row(_ take: Take) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        let document = take.isTranscribed ? TranscriptStore.document(containing: take.url.lastPathComponent) : nil
+        return HStack(alignment: .top, spacing: 12) {
             Button {
                 player.toggle(take.url)
             } label: {
                 Image(systemName: player.playing == take.url ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 36))
+                    .font(.largeTitle)
                     .symbolRenderingMode(.hierarchical)
-                    .frame(width: 44, height: 44)
+                    .frame(minWidth: 44, minHeight: 44)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(player.playing == take.url ? "Stop" : "Play")
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(timeSpan(take))
-                    .font(.headline)
-                Text(details(take))
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                if let name = take.documentName {
-                    Label(name, systemImage: "doc.text")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+            if let document {
+                Button { openDocument(document) } label: {
+                    HStack(alignment: .center, spacing: 8) {
+                        takeDetails(take)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
                 }
-                statusBadge(take)
-                if let transcript = take.transcript {
-                    Text(transcript)
-                        .font(.subheadline)
-                        .lineLimit(2)
-                }
-                HStack(spacing: 12) {
-                    if take.isTranscribed {
-                        Button("Transcribe Again", systemImage: "arrow.clockwise") { transcribeTake(take) }
-                            .buttonStyle(.bordered)
-                    } else {
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the transcript.")
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    takeDetails(take)
+                    ViewThatFits(in: .horizontal) {
                         Button("Transcribe", systemImage: "text.bubble") { transcribeTake(take) }
-                            .buttonStyle(.borderedProminent)
+                            .labelStyle(.titleAndIcon)
+                        Button("Transcribe") { transcribeTake(take) }
                     }
-                    Menu {
-                        if let name = take.documentName, let document = TranscriptStore.all().first(where: { $0.name == name }) {
-                            Button("Open Document", systemImage: "doc.text") { player.stop(); dismiss(); open(document) }
-                        }
-                        Button("Share Audio", systemImage: "square.and.arrow.up") { sharing = take }
-                        Button("Delete Recording", systemImage: "trash", role: .destructive) { confirmDelete = take }
-                    } label: {
-                        Label("More", systemImage: "ellipsis.circle")
-                            .labelStyle(.iconOnly)
-                            .font(.title2)
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.borderedProminent)
+                    .frame(minHeight: 44)
                 }
-                .labelStyle(.titleAndIcon)
-                .lineLimit(1)
             }
         }
         .padding(.vertical, 4)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) { confirmDelete = take } label: { Label("Delete", systemImage: "trash") }
+            ShareLink(item: take.url) { Label("Share Audio", systemImage: "square.and.arrow.up") }
+                .tint(.blue)
         }
         .task {
             if lengths[take.url] == nil,
@@ -207,6 +224,39 @@ struct RecordingsView: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    /// Time, date and length, document, status and transcript preview — the same on every row.
+    private func takeDetails(_ take: Take) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(timeSpan(take))
+                .font(.headline)
+            Text(details(take))
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            // REM  TK.012, locked 2026 DEC 17: every name starts "Transcript 2026-", so one clipped line hid the part
+            // REM  that tells takes apart. Two lines show the whole date and time at his text size.
+            if let name = take.documentName {
+                Label(name, systemImage: "doc.text")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            statusBadge(take)
+            if let transcript = take.transcript {
+                Text(transcript)
+                    .font(.subheadline)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func openDocument(_ document: SavedDocument) {
+        player.stop()
+        dismiss()
+        open(document)
     }
 
     private func transcribeTake(_ take: Take) {
@@ -261,9 +311,19 @@ struct RecordingsView: View {
             Text("Deleted \(TranscriptStore.expires(document, days: days).formatted(date: .abbreviated, time: .shortened))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Button("Open", systemImage: "doc.text") { player.stop(); dismiss(); open(document) }
-                .buttonStyle(.bordered)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { openDocument(document) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens the document.")
         .padding(.vertical, 4)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) { confirmDeleteText = document } label: { Label("Delete", systemImage: "trash") }

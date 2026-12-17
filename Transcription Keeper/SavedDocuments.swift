@@ -127,8 +127,17 @@ enum TranscriptStore {
         }
     }
 
-    /// Mirrors a document's text and recordings into its own folder in the app's iCloud Drive folder.
+    /// Mirrors a document's text and recordings into its own folder in the app's iCloud Drive folder — only when
+    /// "Sync to iCloud Drive" is on.
+    static func mirrorAllToICloud() {
+        for document in all() { mirrorToICloud(document) }
+    }
+
+    /// Privacy (Michael, 2026-12-17 1:45 PM): nothing is written to iCloud Drive unless "Sync to iCloud Drive" is on.
+    static let syncToICloudKey = "syncToICloudDrive"
+
     static func mirrorToICloud(_ document: SavedDocument) {
+        guard UserDefaults.standard.bool(forKey: syncToICloudKey) else { return }
         let urls = document.audioURLs
         let name = document.name
         let text = document.text

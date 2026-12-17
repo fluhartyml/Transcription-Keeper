@@ -61,7 +61,7 @@ struct FeedbackView: View {
                 .pickerStyle(.segmented)
 
                 TextEditor(text: $feedbackText)
-                    .font(.system(size: 18))
+                    .font(.body)
                     .frame(minHeight: 200)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(
@@ -73,7 +73,7 @@ struct FeedbackView: View {
                             Text(feedbackType == .bug
                                  ? "Describe what happened and what you expected..."
                                  : "Describe the feature you'd like to see...")
-                                .font(.system(size: 18))
+                                .font(.body)
                                 .foregroundStyle(.secondary.opacity(0.5))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 10)
@@ -90,9 +90,9 @@ struct FeedbackView: View {
                 } label: {
                     HStack {
                         Image(systemName: "paperplane.fill")
-                            .font(.system(size: 18))
+                            .font(.body)
                         Text("Send")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.headline)
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -110,7 +110,7 @@ struct FeedbackView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
-                        .font(.system(size: 18))
+                        .font(.body)
                 }
             }
             .sheet(isPresented: $showingMailSheet) {

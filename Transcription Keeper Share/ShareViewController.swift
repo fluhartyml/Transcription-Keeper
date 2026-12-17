@@ -104,20 +104,20 @@ struct ShareView: View {
                         ProgressView().frame(maxWidth: .infinity)
                     case .empty:
                         Text("There is no text here to save.")
-                            .font(.system(size: 18))
+                            .font(.body)
                     case .ready:
                         Text(model.name)
-                            .font(.system(size: 20, weight: .semibold))
-                        Text("Saves with your recordings, under Saved.")
-                            .font(.system(size: 18))
+                            .font(.title3.weight(.semibold))
+                        Text("Saves with your recordings, in Recordings.")
+                            .font(.body)
                             .foregroundStyle(.secondary)
                         if model.failed {
                             Text("This text could not be saved. Try again.")
-                                .font(.system(size: 18))
+                                .font(.body)
                                 .foregroundStyle(.red)
                         }
                         Text(model.text)
-                            .font(.system(size: 18))
+                            .font(.body)
                             .textSelection(.enabled)
                     }
                 }
@@ -129,12 +129,10 @@ struct ShareView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { model.finish(false) }
-                        .font(.system(size: 18))
                 }
                 if model.stage == .ready {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") { model.save() }
-                            .font(.system(size: 18, weight: .semibold))
                     }
                 }
             }
