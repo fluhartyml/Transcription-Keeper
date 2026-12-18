@@ -29,8 +29,6 @@ struct ContentView: View {
     @State private var selectedTab: AppTab = .record
     /// The document text as edited on the document screen.
     @State private var editText = ""
-    /// Every take on this phone, counted once each (RecordingsView).
-    @State private var recordingsCount = 0
     /// What the share sheet will send — captured when it opens, so it can never show another document's files.
     @State private var sharePayload: SharePayload?
     /// Share Audio with more than one take: pick one take or all of them (TK.009 (2)).
@@ -325,10 +323,6 @@ struct ContentView: View {
         enqueue(url)
     }
 
-    private func refreshCounts() {
-        recordingsCount = Take.all().count
-    }
-
     @ViewBuilder
     private var errorText: some View {
         if let error = recorder.errorMessage ?? transcriptionService.errorMessage {
@@ -463,7 +457,6 @@ struct ContentView: View {
         guard let document = currentDocument else { return }
         if let updated = TranscriptStore.rename(document, to: renameDraft) {
             currentDocument = updated
-            refreshCounts()
         }
     }
 
@@ -491,7 +484,6 @@ struct ContentView: View {
         guard !takeQueue.contains(url) else { return }
         takeQueue.append(url)
         recorder.startMonitoring()
-        refreshCounts()
         guard !queueRunning else { return }
         queueRunning = true
         Task {
@@ -520,7 +512,6 @@ struct ContentView: View {
                 takeQueue.removeFirst()
             }
             transcriptionService.transcription = documentParagraphs.joined(separator: "\n\n")
-            refreshCounts()
             queueRunning = false
         }
     }
@@ -641,7 +632,6 @@ struct ContentView: View {
             .tabItem {
                 Label("Recordings", systemImage: "list.bullet")
             }
-            .badge(recordingsCount)
             .tag(AppTab.recordings)
         }
         .tint(AppColors.accessibleBlue)
@@ -708,28 +698,24 @@ struct ContentView: View {
                 isTranscriptEditorFocused = false
             }
         }
-        .onChange(of: selectedTab) {
-            refreshCounts()
-        }
         .onChange(of: recorder.isSessionActive, initial: true) {
             if recorder.isSessionActive {
                 transcriptPlayer.stop()
                 isEditingTranscript = false
                 isTranscriptEditorFocused = false
             }
-            refreshCounts()
         }
         .onAppear {
             TranscriptStore.receiveShared()
             TranscriptStore.repairDuplicates()
             TranscriptStore.purgeExpired()
-            refreshCounts()
         }
         .onChange(of: scenePhase) {
             if scenePhase != .active {
                 transcriptPlayer.pause()
-            } else if TranscriptStore.receiveShared() > 0 {
-                refreshCounts()
+            } else {
+                // REM  B-031.4: texts shared while the app sat in the background are picked up on return.
+                TranscriptStore.receiveShared()
             }
         }
     }
@@ -1293,7 +1279,6 @@ struct ContentView: View {
         isTranscriptEditorFocused = false
         if let document = currentDocument { TranscriptStore.delete(document) }
         startNewRecording()
-        refreshCounts()
     }
 
     /// The open document's recordings, each once, in the order they were made (TK.007: no file twice).
