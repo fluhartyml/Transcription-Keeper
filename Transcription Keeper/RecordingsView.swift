@@ -157,6 +157,10 @@ struct RecordingsView: View {
     let transcribe: (URL) -> Void
     /// Opens a saved document as the current one, to read, share or add paragraphs to.
     let open: (SavedDocument) -> Void
+    /// When presented inside a top-level TabView, no modal Done button is shown.
+    var showsDoneButton: Bool = false
+    /// Optional About button handler for the trailing toolbar.
+    var onAbout: (() -> Void)? = nil
 
     @AppStorage(TranscriptStore.lifetimeKey) private var days = 7
     @AppStorage(TranscriptStore.syncToICloudKey) private var syncToICloud = false
@@ -273,7 +277,17 @@ struct RecordingsView: View {
             .navigationTitle("Recordings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if showsDoneButton {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                } else if let onAbout {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: onAbout) {
+                            Label("About", systemImage: "info.circle")
+                                .labelStyle(.iconOnly)
+                        }
+                        .accessibilityLabel("About Transcription Keeper")
+                    }
+                }
             }
             .onAppear(perform: reload)
             .onDisappear { player.stop() }
@@ -500,13 +514,13 @@ struct RecordingsView: View {
 
     private func openDocument(_ document: SavedDocument) {
         player.stop()
-        dismiss()
+        if showsDoneButton { dismiss() }
         open(document)
     }
 
     private func transcribeTake(_ take: Take) {
         player.stop()
-        dismiss()
+        if showsDoneButton { dismiss() }
         transcribe(take.url)
     }
 

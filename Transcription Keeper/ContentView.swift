@@ -20,8 +20,13 @@ struct ContentView: View {
     @State private var queueRunning = false
     /// The saved copy of the document being built — nil until its first take (SavedDocuments.swift).
     @State private var currentDocument: SavedDocument?
-    /// TK.003: one Recordings list replaces Saved Documents and Earlier Recordings.
-    @State private var showingRecordings = false
+    private enum AppTab: Hashable {
+        case record
+        case recordings
+    }
+
+    /// Top-level Apple HIG tab navigation (Record and Recordings).
+    @State private var selectedTab: AppTab = .record
     /// The document text as edited on the document screen.
     @State private var editText = ""
     /// Every take on this phone, counted once each (RecordingsView).
@@ -101,7 +106,7 @@ struct ContentView: View {
     }
 
     private var pushToTalkLabel: String {
-        if !isTalking { return "Hold to Talk" }
+        if !isTalking { return "Press to Talk" }
         return willCancel ? "Release to cancel" : "Slide down to cancel"
     }
     @State private var showingResults = false
@@ -116,41 +121,105 @@ struct ContentView: View {
     @State private var detectedSpeakers: [String] = []
 
     private var mainColumn: some View {
-        // REM  12, not 24. His report, 2026-10-28, on the 11 Pro: "everything is too spread out."
-        // REM  TK.001 + TK.002, locked 2026 DEC 17: on the iPhone 16e the Meeting tab pushed the red record button and
-        // REM  "Tap to Record" off the bottom, and scrolling to it slid the title under the clock and battery. The boxed
-        // REM  microphone hero (100 pt) and the large title are gone from this column: the title is the navigation bar's,
-        // REM  the (i) and Recordings are its buttons, and the system keeps all three clear of the status bar on every
-        // REM  iPhone. What is left — mode, meter, counter, record button — fits the 16e on both tabs without scrolling.
-        VStack(spacing: 8) {
-            // REM  TK.021, locked 2026 DEC 17: "recordings and transcription keeper should not be on the same line."
-            // REM  Keep Recordings (N) and (i) in the top bar; place "Transcription Keeper" on its own line below.
-            if !showingResults {
-                Text("Transcription Keeper")
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-            }
-
+        VStack(spacing: 10) {
+            modePicker
             statusRow
-
-            // Show results or recording UI
-            if showingResults {
-                resultsView
+            if usePushToTalk {
+                pushToTalkMeter
+                durationDisplay
+                Spacer(minLength: 8)
+                pushToTalkControl
             } else {
-                recordingView
-                documentRow
+                classicMeter
+                speakerCount
+                durationDisplay
+                Spacer(minLength: 4)
+                classicRecordControl
             }
-
+            documentRow
             errorText
         }
+        .frame(maxWidth: 520)
         .padding(.horizontal)
-        .padding(.bottom)
+        .padding(.vertical, 8)
     }
 
+    private var wideRecorderLayout: some View {
+        HStack(alignment: .center, spacing: 28) {
+            VStack(spacing: 16) {
+                modePicker
+                statusRow
+                if usePushToTalk {
+                    pushToTalkMeter
+                } else {
+                    classicMeter
+                    speakerCount
+                }
+                durationDisplay
+                documentRow
+                errorText
+            }
+            .frame(maxWidth: .infinity)
 
+            VStack(spacing: 12) {
+                recordControl(diameter: 96, narrow: false)
+            }
+            .frame(width: 180)
+        }
+        .frame(maxWidth: 820)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+    }
+
+    private var compactLandscapeRecorderLayout: some View {
+        HStack(alignment: .center, spacing: 20) {
+            VStack(spacing: 8) {
+                modePicker
+                if usePushToTalk {
+                    pushToTalkMeter
+                } else {
+                    classicMeter
+                    speakerCount
+                }
+                statusRow
+                errorText
+            }
+            .frame(maxWidth: .infinity)
+
+            VStack(spacing: 8) {
+                compactCounterStack
+                recordControl(diameter: 76, narrow: false)
+                if hasDocument && !queueRunning && !recorder.isSessionActive {
+                    documentButton
+                        .oneLineUnlessAccessibility()
+                }
+            }
+            .frame(width: 170)
+        }
+        .frame(maxWidth: 760)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var compactCounterStack: some View {
+        VStack(spacing: 2) {
+            counterText
+                .font(.system(size: min(counterSize, 36), weight: .light, design: .monospaced))
+                .foregroundStyle(counterColor)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+            Text("Session: \(formatDuration(recorder.sessionDuration))")
+                .font(.footnote)
+                .foregroundStyle(AppColors.secondaryInk)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Recording duration")
+        .accessibilityValue("\(formatDuration(recorder.capturedDuration)), session \(formatDuration(recorder.sessionDuration))")
+    }
 
     private var infoButton: some View {
         Button {
@@ -158,20 +227,6 @@ struct ContentView: View {
         } label: {
             Label("About", systemImage: "info.circle")
                 .labelStyle(.iconOnly)
-        }
-        .accessibilityLabel("About Transcription Keeper")
-    }
-
-    /// The (i) on the wide layouts' rail, where there is no navigation bar — his 2026-10-26 placement.
-    private var railInfoButton: some View {
-        Button {
-            showingAbout = true
-        } label: {
-            Image(systemName: "info.circle")
-                .font(.title)
-                .foregroundStyle(.secondary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
         }
         .accessibilityLabel("About Transcription Keeper")
     }
@@ -219,19 +274,6 @@ struct ContentView: View {
         }
     }
 
-    /// TK.003 + TK.009 (4): one Recordings button for every take on this iPhone, counted once each.
-    private var recordingsButton: some View {
-        Button {
-            showingRecordings = true
-        } label: {
-            Label(recordingsCount > 0 ? "Recordings (\(recordingsCount))" : "Recordings", systemImage: "list.bullet")
-                .labelStyle(.titleOnly)
-        }
-        // Nothing changes under a held button: disabled, not hidden, while a take is being recorded.
-        .disabled(recorder.isSessionActive)
-        .accessibilityLabel(recordingsCount == 1 ? "Recordings, 1 recording" : "Recordings, \(recordingsCount) recordings")
-    }
-
     /// The open document's recordings, counted once each (TK.009 (3)).
     private var documentTakeCount: Int { Set(documentAudio.map(\.lastPathComponent)).count }
 
@@ -265,18 +307,6 @@ struct ContentView: View {
             .frame(minHeight: 44)
             .frame(maxWidth: .infinity)
     }
-
-    // REM: one line, shrunk to fit. At his phone's larger text size the title
-    // wrapped to two lines, and that extra line helped push Meeting mode off the
-    // top (his report, 2026-10-23: "the hero image is cut off at the top").
-    private var titleText: some View {
-        Text("Transcription Keeper")
-            .font(.largeTitle)
-            .fontWeight(.bold)
-            .lineLimit(1)
-            .minimumScaleFactor(0.6)
-    }
-
 
     /// Transcribes an earlier take exactly as a new one is — same path, same results screen.
     // REM  TK.007: a take that already belongs to a document opens THAT document and is transcribed again in place —
@@ -346,6 +376,8 @@ struct ContentView: View {
         }
         // REM  TK.023, locked 2026 DEC 17: keep the invisible status row out of VoiceOver and accessibility audits.
         .opacity(transcriptionService.isTranscribing || recorder.isSessionActive ? 1 : 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(transcriptionService.isTranscribing ? transcriptionService.statusMessage : statusText)
         .accessibilityHidden(!transcriptionService.isTranscribing && !recorder.isSessionActive)
         // ⚠️ NO FORCED HEIGHT. Clamping this to 22pt made ".headline" text draw OUTSIDE
         // its frame — SwiftUI overflows rather than shrinking — and "Listening..."
@@ -353,137 +385,6 @@ struct ContentView: View {
         // tabs." The row does not need a clamp: it is always in the layout now, with
         // the same font in every state, so its height is already constant.
     }
-
-    // MARK: - Wide layout (iPhone Duo, landscape, iPad)
-    //
-    // His layout, 2026-10-26, looking at the iPhone Duo simulator: "that red button needs
-    // to be close to the human finger. on the duo the optomization language has setting
-    // buttons and tools often used on the right under the wifi batteryy and signal dots" ·
-    // "lets move the red record button under the time just shift right but not up and
-    // lower the transcription keeper below the audio level with the hero image below that"
-    // · "the 00:00:00 would be in the center above transcription keeper".
-    //
-    // Centre, top to bottom: mode, audio level, status, counter, title, hero.
-    // Right rail: the (i) under the status bar, the record button at the bottom where the
-    // thumb is. The rail is its own column, so nothing in the centre can move the button.
-    //
-    // His, after seeing all four front-screen positions: "the i should be under the time
-    // signal strength column probably the tabs to so you can navigate with your thumb" ·
-    // asked whether the (i) belongs at the bottom, he kept it at the top — it is the
-    // least-used control, and next to a hold-to-talk button a slip would open About
-    // mid-take.
-    //
-    // ⭐ TWO FRAMES ON THE FRONT SCREEN. His design, 2026-10-26: "left frame would have
-    // everyentity that you see on my screen now and thr right frame has the clock the
-    // battery circle with signal strenth circle thing where you could move the (i) tabs
-    // and revord button to live in the right tab".
-    //
-    // iOS reports that right frame as a trailing safe-area inset (84 pt on the front
-    // screen upright) but gives no height for the clock at its top — the status-bar frame
-    // reads 466 × 2. So the controls are stacked UP FROM THE BOTTOM: red button, then
-    // Meeting/PTT, then (i). They land under the clock without anyone knowing its height,
-    // which is the guess that once put the (i) under the battery.
-    //
-    // No strip (sideways, the Duo open, iPad): the 130 pt rail beside the centre, (i) on top.
-    //
-    // ⚠️ THE ONE MEASURED NUMBER: the (i) sits 150 pt down, right under the Wi-Fi/battery
-    // circle. His, 2026-10-26: "the (i) needs to be up right under the signal strength" —
-    // the side button with the fingerprint reader is at that height, so the thumb is
-    // already there. 150 was measured off the iPhone Duo simulator (iOS 27.1); a real Duo
-    // or a larger text size may put the clock lower. He accepted that risk: "we will
-    // probably have to redo all of this in november."
-    private let clockStripClearance: CGFloat = 155
-
-    /// His, 2026-10-26: "the (i) is off center and a few points too close to the circle,
-    /// the ciecle should have close to the same distance from the time to the top as the
-    /// (i) to the bottom". Measured off the simulator at 3x: clock 86–99 pt, circle top
-    /// 110 (an 11 pt gap), its dots end at 151, the (i) glyph started at 157 — 6 pt. So
-    /// 150 → 155. The system centres the circle at x 418, the strip's middle is 424, so
-    /// the (i) moves 6 pt left to sit under it.
-    private let clockStripCentreCorrection: CGFloat = -6
-
-    private func wideLayout(screenHeight: CGFloat, strip: CGFloat, topInset: CGFloat) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            if strip > 0 {
-                stripCenterColumn
-            } else {
-                ViewThatFits(in: .vertical) {
-                    wideCenterColumn(screenHeight: screenHeight)
-                    ScrollView { wideCenterColumn(screenHeight: screenHeight) }
-                        .scrollBounceBehavior(.basedOnSize)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }
-
-            if strip == 0 {
-                VStack(spacing: 16) {
-                    railInfoButton
-                    if showsRecordControls {
-                        stackedModePicker(width: 100)
-                    }
-                    Spacer(minLength: 24)
-                    if showsRecordControls {
-                        recordControl(diameter: 96, narrow: false)
-                    }
-                }
-                .frame(width: 130)
-                .padding(.vertical)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .topTrailing) {
-            if strip > 0 {
-                // His, 2026-10-26: "now the tabs and PTT are too low", then "have the red
-                // PTT below the (i) but above (meeting)(PTT)". One stack from under the
-                // clock: (i), red button, Meeting, PTT.
-                //
-                // Into the strip: the overlay is laid out inside the safe area, and the
-                // strip is the trailing inset, so it moves right by exactly that inset.
-                VStack(spacing: 16) {
-                    railInfoButton
-                        .offset(x: clockStripCentreCorrection)
-                    if showsRecordControls {
-                        recordControl(diameter: strip - 16, narrow: true)
-                        stackedModePicker(width: strip - 8)
-                    }
-                }
-                    .frame(width: strip)
-                    .padding(.top, max(0, clockStripClearance - topInset))
-                    .offset(x: strip)
-            }
-        }
-    }
-
-    /// The left frame on the Duo's front screen. His, 2026-10-26: "Transcription Keeper
-    /// title should be on the bottom with the hero image center screen". Meter and counter
-    /// stay at the top, the hero takes the middle, the title sits at the bottom beside the
-    /// record button.
-    private var stripCenterColumn: some View {
-        VStack(spacing: 20) {
-            if showingResults {
-                resultsView
-                errorText
-            } else {
-                if usePushToTalk {
-                    pushToTalkMeter
-                } else {
-                    classicMeter
-                    speakerCount
-                }
-                statusRow
-                durationDisplay
-                documentStrip
-                errorText
-                Spacer(minLength: 0)
-                titleText
-            }
-        }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var showsRecordControls: Bool { !showingResults }
-
 
     /// A thin bar under the status line — drawn over the space below it, so it adds no height.
     @ViewBuilder
@@ -505,41 +406,6 @@ struct ContentView: View {
         return "Transcribing \(formatDuration(transcriptionService.progress * length)) of \(formatDuration(length))" + place
     }
 
-    private var documentStrip: some View {
-        VStack(spacing: 6) {
-            if queueRunning {
-                Text(takeQueue.count > 1
-                     ? "Transcribing paragraph \(documentParagraphs.count + 1) · \(takeQueue.count - 1) waiting"
-                     : "Transcribing paragraph \(documentParagraphs.count + 1)")
-                    .font(.title3.weight(.semibold))
-                ProgressView(value: transcriptionService.progress)
-                    .tint(.red)
-                    .padding(.horizontal, 24)
-                Text("Keep recording, or lock your iPhone.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .oneLineUnlessAccessibility()
-            } else if !recorder.isSessionActive {
-                // REM  His, 2026-10-27: "earlier recordings should be up closer to the red button" · then "the earlier
-                // REM  recordings button is so far down i had to scroll the top is gone now". So ONE row, pinned to the top
-                // REM  of a shorter strip: Document · Saved · Earlier, short labels so all three fit an iPhone's width.
-                // TK.003: on the wide layouts (no navigation bar) Recordings sits beside Document, one button for both
-                // the old Saved and Earlier.
-                HStack(spacing: 8) {
-                    documentButton
-                    Button { showingRecordings = true } label: {
-                        Label(recordingsCount > 0 ? "Recordings (\(recordingsCount))" : "Recordings", systemImage: "list.bullet")
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .oneLineUnlessAccessibility()
-            }
-        }
-        .frame(minHeight: 72, alignment: .top)
-        .frame(maxWidth: .infinity)
-    }
-
-    /// Where the open document sits among the saved ones, newest first by when each was made.
     private var documentPlace: (index: Int, count: Int)? {
         let all = TranscriptStore.all().sorted { $0.created > $1.created }
         guard let name = currentDocument?.name, let index = all.firstIndex(where: { $0.name == name }) else { return nil }
@@ -668,158 +534,117 @@ struct ContentView: View {
         }
     }
 
-    /// Meeting / PTT stacked, because the rail is too narrow for side-by-side tabs.
-    /// Same rule as the segmented picker: no switching mid-take.
-    private func stackedModePicker(width: CGFloat) -> some View {
-        VStack(spacing: 8) {
-            modeButton("Meeting", pushToTalk: false, width: width)
-            modeButton("PTT", pushToTalk: true, width: width)
-        }
-        .disabled(recorder.isSessionActive || transcriptionService.isTranscribing)
-    }
-
-    private func modeButton(_ title: String, pushToTalk: Bool, width: CGFloat) -> some View {
-        let selected = usePushToTalk == pushToTalk
-        return Button {
-            usePushToTalk = pushToTalk
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(selected ? .semibold : .regular))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(width: width, height: 44)
-                .background(selected ? Color.accentColor.opacity(0.15) : Color.gray.opacity(0.12),
-                            in: Capsule())
-                .foregroundStyle(selected ? Color.accentColor : Color.primary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    /// REM: the hero scales with the screen height. Sideways on the Duo's front screen
-    /// (his screens 2 and 4) a fixed 100 pt image touched the bottom edge; on the Duo open
-    /// he asked "can you make the hero larger?". A sixth of the height: about 78 pt
-    /// sideways on the front screen, about 158 on the Duo open. Claude's number, not his.
-    /// Then his: "can you do four times what it was?" — 400 pt (4 × the original 100)
-    /// on screens at least 900 pt tall, the Duo open in portrait (951) and large iPads.
-    /// Shorter screens keep the sixth; 400 cannot fit sideways on the front screen (466).
-    private func wideCenterColumn(screenHeight: CGFloat) -> some View {
-        VStack(spacing: 20) {
-            if showingResults {
-                resultsView
-            } else {
-                if usePushToTalk {
-                    pushToTalkMeter
-                } else {
-                    classicMeter
-                    speakerCount
-                }
-                statusRow
-                durationDisplay
-                documentStrip
-            }
-
-            errorText
-
-            Spacer(minLength: 0)
-            titleText
-        }
-        .padding()
-    }
-
-    var body: some View {
-        // ⛔ THE HERO MUST NEVER LEAVE THE TOP OF THE SCREEN.
-        //
-        // His report, 2026-10-23, build 30 on the 16e: "it cuts off for the meeting tab but
-        // comes back for the ptt tab." Meeting mode adds the sensitivity slider and the
-        // speaker count; at his text size the column became taller than the screen, and a
-        // too-tall stack centres — so it spilled off the TOP, hero and (i) first.
-        //
-        // REM: no guessed spacing numbers (the (i) history below shows where that leads).
-        // If the column fits, it is drawn exactly as before. If it does not, the same
-        // column goes in a scroll view, which starts at the top — so the hero is always
-        // seen first and the rest is a scroll away instead of off the edge.
-        //
-        // REM: which layout is decided by the SHAPE of the space, not the device name —
-        // the iPhone Duo notes: "size classes not idioms". A regular iPhone in portrait is
-        // about twice as tall as it is wide (0.46 on the largest); the Duo's outer screen,
-        // the Duo open, landscape and iPad are all wider than 0.6, and get the side rail.
-        // The 0.6 line is Claude's choice, not his.
-        //
-        // ⚠️ MEASURE THE WHOLE SCREEN, SAFE AREA INCLUDED. The Duo's front screen puts the
-        // clock and Wi-Fi in a column down the right side, which comes off the safe width —
-        // measured inside it, the front screen (466 × 678 pt, 0.69) read as a regular
-        // iPhone and kept the old layout. His screen, 2026-10-26, caught it.
+    private var recordTab: some View {
         NavigationStack {
-        GeometryReader { geometry in
-            let insets = geometry.safeAreaInsets
-            let screenWidth = geometry.size.width + insets.leading + insets.trailing
-            let screenHeight = geometry.size.height + insets.top + insets.bottom
-            if screenWidth > screenHeight * 0.6 {
-                // Only upright: sideways, the trailing inset is the camera's, not a clock strip.
-                wideLayout(screenHeight: screenHeight,
-                           strip: screenHeight > screenWidth ? insets.trailing : 0,
-                           topInset: insets.top)
-                    // The wide layouts keep his rail: the (i) under the clock strip, the record button by the thumb,
-                    // Recordings beside Document. No navigation bar there.
-                    .toolbar(.hidden, for: .navigationBar)
-            } else {
-                // Fits on every current iPhone at the default text size; at the largest accessibility sizes the
-                // same column scrolls — under the navigation bar, never under the status bar (TK.001).
-                // REM  TK.026, locked 2026 DEC 17: resultsView (Transcript) must always live in a top-anchored ScrollView
-                // REM  so its header never overflows upward underneath the Liquid Glass Recordings (N) toolbar pill or status bar
-                // REM  at Accessibility Dynamic Type sizes.
+            GeometryReader { geometry in
+                let size = geometry.size
+                let isWide = !dynamicTypeSize.isAccessibilitySize && size.width >= 540 && size.height >= 480
+                let isCompactLandscape = !dynamicTypeSize.isAccessibilitySize && size.width > size.height && size.height < 480
+
                 Group {
                     if showingResults {
                         ScrollView {
-                            mainColumn
-                                .padding(.top, 8)
+                            resultsView
+                                .frame(maxWidth: 720)
+                                .padding(.horizontal)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity)
                         }
                         .scrollBounceBehavior(.basedOnSize)
                         .clipped()
+                    } else if isWide {
+                        ViewThatFits(in: .vertical) {
+                            wideRecorderLayout
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                            ScrollView {
+                                wideRecorderLayout
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                        }
+                    } else if isCompactLandscape {
+                        ViewThatFits(in: .vertical) {
+                            compactLandscapeRecorderLayout
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                            ScrollView {
+                                compactLandscapeRecorderLayout
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                        }
                     } else {
                         ViewThatFits(in: .vertical) {
                             mainColumn
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             ScrollView {
                                 mainColumn
+                                    .frame(maxWidth: .infinity)
                             }
                             .scrollBounceBehavior(.basedOnSize)
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { recordingsButton }
-                    ToolbarItem(placement: .topBarTrailing) { infoButton }
-                    ToolbarItemGroup(placement: .keyboard) {
-                        Spacer()
-                        Button("Done") {
-                            isEditingTranscript = false
-                            isTranscriptEditorFocused = false
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background { heroBackground }
+            .navigationTitle(showingResults ? "Transcript" : "Transcription Keeper")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if showingResults {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            showingResults = false
+                        } label: {
+                            Label("Record", systemImage: "chevron.backward")
                         }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { infoButton }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        isEditingTranscript = false
+                        isTranscriptEditorFocused = false
                     }
                 }
             }
         }
-        .background { heroBackground }
+    }
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            recordTab
+                .tabItem {
+                    Label("Record", systemImage: "mic.fill")
+                }
+                .tag(AppTab.record)
+
+            RecordingsView(
+                transcribe: { url in
+                    selectedTab = .record
+                    transcribeEarlier(url)
+                },
+                open: { document in
+                    transcriptPlayer.stop()
+                    selectedTakeIndex = 0
+                    isEditingTranscript = false
+                    isTranscriptEditorFocused = false
+                    currentDocument = document
+                    documentParagraphs = document.paragraphs
+                    documentAudio = document.audioURLs
+                    showingResults = true
+                    selectedTab = .record
+                },
+                showsDoneButton: false,
+                onAbout: { showingAbout = true }
+            )
+            .tabItem {
+                Label("Recordings", systemImage: "list.bullet")
+            }
+            .badge(recordingsCount)
+            .tag(AppTab.recordings)
         }
         .tint(AppColors.accessibleBlue)
-        // ⛔ THE CONTAINER MUST BE THE SCREEN, OR THE INSET RIDES THE CONTENT.
-        //
-        // His report, 2026-09-14, on an iPhone 16e: "the (i) is under the battery and i can
-        // not tap it" — and only in PTT mode. The transcript screens placed it correctly.
-        //
-        // ⚠️ `.safeAreaInset` BELOW IS ATTACHED TO THIS VSTACK, NOT TO THE WINDOW. A VStack
-        // sizes to its content and centres, so when PTT mode makes the content taller —
-        // level meter, session counter, the big hold-to-talk button — the stack overflows
-        // UPWARD and the inset goes with it, straight under the status bar. Outside the
-        // safe area there is nothing to tap: the hit test never reaches it.
-        //
-        // Filling the container first pins the inset to the SCREEN's safe area, which is
-        // what the earlier fix intended. It works the same on a notch and on the Dynamic
-        // Island — "the island messed things up," and the point of an inset is that the
-        // island's height stops being a number anyone has to know.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
             hasPermission = await recorder.requestPermission()
@@ -874,18 +699,7 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showingAbout) {
             AboutView()
-        }
-        .sheet(isPresented: $showingRecordings, onDismiss: refreshCounts) {
-            RecordingsView(transcribe: transcribeEarlier) { document in
-                transcriptPlayer.stop()
-                selectedTakeIndex = 0
-                isEditingTranscript = false
-                isTranscriptEditorFocused = false
-                currentDocument = document
-                documentParagraphs = document.paragraphs
-                documentAudio = document.audioURLs
-                showingResults = true
-            }
+                .adaptiveFormSheet()
         }
         .onChange(of: showingResults) {
             if !showingResults {
@@ -893,6 +707,9 @@ struct ContentView: View {
                 isEditingTranscript = false
                 isTranscriptEditorFocused = false
             }
+        }
+        .onChange(of: selectedTab) {
+            refreshCounts()
         }
         .onChange(of: recorder.isSessionActive, initial: true) {
             if recorder.isSessionActive {
@@ -908,8 +725,6 @@ struct ContentView: View {
             TranscriptStore.purgeExpired()
             refreshCounts()
         }
-        // REM  B-031.4: "yes add share to transcription keeper too." A text shared while the app sat in the background
-        // REM  is picked up when you come back to it, so Saved shows it without a relaunch.
         .onChange(of: scenePhase) {
             if scenePhase != .active {
                 transcriptPlayer.pause()
@@ -917,18 +732,6 @@ struct ContentView: View {
                 refreshCounts()
             }
         }
-        // His report, 2026-09-08: "the (i) is too small and squished under the battery."
-        // Then, after more padding: "top of the (i) circle is under the battery."
-        //
-        // ⚠️ PADDING WAS THE WRONG TOOL. An overlay is positioned against the view's own
-        // bounds, which run up under the status bar, so clearing the battery meant guessing
-        // a number — and the number that works on one phone is wrong on the next, because
-        // the Dynamic Island is a different height from a notch and different again from
-        // neither.
-        //
-        // safeAreaInset places the button INSIDE the safe area by construction. It clears
-        // the status bar on every device without a magic number, and because it reserves
-        // its own row it cannot overlap anything below it either.
     }
 
     // ⚠️ THIS BLOCK IS ALWAYS IN THE LAYOUT, EVEN WHEN IT SHOWS NOTHING.
@@ -996,6 +799,9 @@ struct ContentView: View {
         }
         .frame(minHeight: counterHeight + 28)
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Recording duration")
+        .accessibilityValue("\(formatDuration(recorder.capturedDuration)), session \(formatDuration(recorder.sessionDuration))")
     }
 
     private var counterText: Text {
@@ -1043,8 +849,8 @@ struct ContentView: View {
             Text("PTT").tag(true)
         }
         .pickerStyle(.segmented)
-        .padding(.horizontal, 30)
-        .padding(.top, 8)
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 8)
         // Switching modes mid-take would leave a recording running with no control
         // on screen to stop it. Close the take first, then change the instrument.
         .disabled(recorder.isSessionActive || transcriptionService.isTranscribing)
@@ -1086,7 +892,7 @@ struct ContentView: View {
             }
             .frame(height: 24)
         }
-        .padding(.horizontal, 30)
+        .padding(.horizontal, 8)
     }
 
     private var pushToTalkControl: some View { pushToTalkControl(diameter: 96) }
@@ -1161,7 +967,7 @@ struct ContentView: View {
         // REM  named Record / Stop whose double-tap starts the take and a second double-tap keeps it.
         .accessibilityElement()
         .accessibilityLabel(isTalking ? "Stop" : "Record")
-        .accessibilityHint(isTalking ? "Double-tap to stop and keep this take." : "Push to talk. Double-tap to start recording.")
+        .accessibilityHint(isTalking ? "Double-tap to stop and keep this take." : "Press to talk. Double-tap to start recording.")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
             if isTalking { endTalking(cancelled: false) } else { beginTalking() }
@@ -1274,7 +1080,7 @@ struct ContentView: View {
                     .foregroundStyle(AppColors.secondaryInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 30)
+            .padding(.horizontal, 8)
             // Changing it mid-recording would apply to audio already captured.
             .disabled(recorder.isSessionActive || transcriptionService.isTranscribing)
         }
@@ -1345,7 +1151,7 @@ struct ContentView: View {
                 .font(.caption2)
                 .foregroundStyle(AppColors.secondaryInk)
         }
-        .padding(.horizontal, 30)
+        .padding(.horizontal, 8)
     }
 
     private var classicRecordControl: some View { classicRecordControl(diameter: 80) }

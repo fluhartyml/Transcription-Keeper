@@ -52,7 +52,8 @@ struct FeedbackView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
+            ScrollView {
+                VStack(spacing: 20) {
                 Picker("Feedback Type", selection: $feedbackType) {
                     ForEach(FeedbackType.allCases, id: \.self) { type in
                         Text(type.rawValue).tag(type)
@@ -63,7 +64,7 @@ struct FeedbackView: View {
                 TextEditor(text: $feedbackText)
                     .font(.body)
                     .accessibilityLabel("Feedback message")
-                    .frame(minHeight: 200)
+                    .frame(minHeight: 150)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
@@ -104,9 +105,10 @@ struct FeedbackView: View {
                 }
                 .disabled(feedbackText.isEmpty)
 
-                Spacer()
+                }
+                .padding(16)
             }
-            .padding(16)
+            .scrollBounceBehavior(.basedOnSize)
             .tint(AppColors.accessibleBlue)
             .navigationTitle("Send Feedback")
             .navigationBarTitleDisplayMode(.inline)

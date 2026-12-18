@@ -83,24 +83,59 @@ final class TranscriptionKeeperShakedownUITests: XCTestCase {
 
         let app = XCUIApplication()
 
+        XCUIDevice.shared.orientation = .portrait
+
         // 1. Main screen, Push-to-Talk mode
         launch(app, arguments: launchArguments + ["-usePushToTalk", "YES"])
         XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 10) || app.otherElements["Record"].exists,
                       "[\(size)] Push-to-Talk Record control not found")
+        XCTAssertTrue(app.staticTexts["Press to Talk"].waitForExistence(timeout: 5),
+                      "[\(size)] Expected 'Press to Talk' label in PTT mode")
+        XCTAssertFalse(app.staticTexts["Hold to Talk"].exists,
+                       "[\(size)] Deprecated 'Hold to Talk' label should not appear")
+        XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 5),
+                      "[\(size)] Native segmented Picker (Meeting / PTT) not found")
+        let hasTabNav = app.tabBars.firstMatch.waitForExistence(timeout: 3)
+            || app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Recordings'")).firstMatch.waitForExistence(timeout: 3)
+        XCTAssertTrue(hasTabNav, "[\(size)] Native TabView navigation not found")
         visit(app, size: size, screen: "Main-PTT")
+
+        if size == "Standard" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(1)
+            visit(app, size: size, screen: "Main-PTT-Landscape")
+            XCUIDevice.shared.orientation = .portrait
+            sleep(1)
+        }
 
         // 2. Main screen, Meeting mode
         launch(app, arguments: launchArguments + ["-usePushToTalk", "NO"])
-        let meeting = app.buttons["Meeting"].firstMatch
+        XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 5),
+                      "[\(size)] Native segmented Picker not found in Meeting mode")
+        let meeting = app.segmentedControls.buttons["Meeting"].firstMatch
         if meeting.exists { XCTAssertTrue(meeting.isSelected || meeting.exists, "[\(size)] Meeting mode") }
         visit(app, size: size, screen: "Main-Meeting")
 
-        // 3. Recordings sheet (populated with 1 transcribed + 1 audio-only seeded recording)
-        let recordings = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Recordings'")).firstMatch
-        if recordings.waitForExistence(timeout: 5) {
-            recordings.tap()
+        if size == "Standard" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(1)
+            visit(app, size: size, screen: "Main-Meeting-Landscape")
+            XCUIDevice.shared.orientation = .portrait
+            sleep(1)
+        }
+
+        // 3. Recordings tab (populated with 1 transcribed + 1 audio-only seeded recording)
+        let tabByLabel = app.tabBars.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Recordings'")).firstMatch
+        let anyBtnByLabel = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Recordings'")).firstMatch
+        let secondTab = app.tabBars.buttons.element(boundBy: 1)
+        if tabByLabel.waitForExistence(timeout: 4) {
+            tabByLabel.tap()
+        } else if anyBtnByLabel.waitForExistence(timeout: 3) {
+            anyBtnByLabel.tap()
+        } else if secondTab.waitForExistence(timeout: 3) {
+            secondTab.tap()
         } else {
-            XCTFail("[\(size)] Recordings button not found")
+            XCTFail("[\(size)] Recordings tab not found in TabView")
         }
         let recordingsTitle = app.navigationBars["Recordings"]
         XCTAssertTrue(recordingsTitle.waitForExistence(timeout: 5), "[\(size)] Recordings sheet did not open")
@@ -200,15 +235,22 @@ final class TranscriptionKeeperShakedownUITests: XCTestCase {
             XCTFail("[\(size)] About button not found")
         }
         XCTAssertTrue(app.navigationBars["About"].waitForExistence(timeout: 5), "[\(size)] About sheet did not open")
+        visit(app, size: size, screen: "About")
+        let privacyRow = app.staticTexts["Audio & Transcripts Stay On Device"]
+        for _ in 0..<4 where !privacyRow.isHittable { app.swipeUp() }
+        XCTAssertTrue(privacyRow.waitForExistence(timeout: 4),
+                      "[\(size)] About On-Device & Privacy section missing")
+        let storageRow = app.staticTexts["Saved Recordings"]
+        for _ in 0..<5 where !storageRow.isHittable { app.swipeUp() }
+        XCTAssertTrue(storageRow.waitForExistence(timeout: 4), "[\(size)] About Storage section missing")
         let credit = app.staticTexts["Engineered with Claude and Grok"]
-        if !credit.exists { app.swipeUp() }
+        for _ in 0..<5 where !credit.isHittable { app.swipeUp() }
         XCTAssertTrue(credit.waitForExistence(timeout: 3), "[\(size)] \"Engineered with Claude and Grok\" not visible in About")
         checkNoEllipsisMenus(app, size: size, screen: "About")
-        visit(app, size: size, screen: "About")
 
         // 6. Feedback sheet (from About)
         let feedback = app.buttons["Send Feedback"].firstMatch
-        if !feedback.exists { app.swipeUp() }
+        for _ in 0..<5 where !feedback.isHittable { app.swipeUp() }
         if feedback.waitForExistence(timeout: 3) {
             feedback.tap()
             XCTAssertTrue(app.navigationBars["Send Feedback"].waitForExistence(timeout: 5), "[\(size)] Feedback sheet did not open")
@@ -270,7 +312,7 @@ final class TranscriptionKeeperShakedownUITests: XCTestCase {
     private func checkPrivacyTogglesOff(_ app: XCUIApplication, size: String) {
         for name in ["Sync to iCloud Drive", "Allow Apple Server Transcription Fallback"] {
             let toggle = app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
-            if !toggle.exists { app.swipeUp(); app.swipeDown() }
+            for _ in 0..<4 where !toggle.exists { app.swipeUp() }
             guard toggle.waitForExistence(timeout: 3) else {
                 XCTFail("[\(size)] Privacy toggle \"\(name)\" not found")
                 continue
@@ -287,7 +329,8 @@ final class TranscriptionKeeperShakedownUITests: XCTestCase {
     private func visit(_ app: XCUIApplication, size: String, screen: String) {
         Self.visited.append("[\(size)] \(screen)")
         let shot = XCUIScreen.main.screenshot()
-        let name = "\(size)-\(screen)"
+        let devName = (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name).replacingOccurrences(of: " ", with: "-")
+        let name = "\(devName)-\(size)-\(screen)"
         try? shot.pngRepresentation.write(to: shotDirectory.appendingPathComponent("\(name).png"))
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name

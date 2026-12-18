@@ -82,6 +82,35 @@ enum TranscriptStore {
         return arrived
     }
 
+    struct StorageSummary {
+        let recordingCount: Int
+        let documentCount: Int
+        let totalBytes: Int64
+    }
+
+    /// Live count of recordings, documents, and total disk space used on this device.
+    static func storageSummary() -> StorageSummary {
+        let fm = FileManager.default
+        let takes = Take.all()
+        let docs = all()
+        var bytes: Int64 = 0
+        var seen = Set<URL>()
+        for take in takes {
+            let url = take.url.standardizedFileURL
+            if seen.insert(url).inserted,
+               let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                bytes += Int64(size)
+            }
+        }
+        let docFiles = (try? fm.contentsOfDirectory(at: documents, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        for url in docFiles where url.pathExtension == "json" {
+            if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                bytes += Int64(size)
+            }
+        }
+        return StorageSummary(recordingCount: takes.count, documentCount: docs.count, totalBytes: bytes)
+    }
+
     static func all() -> [SavedDocument] {
         let files = (try? FileManager.default.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" }
