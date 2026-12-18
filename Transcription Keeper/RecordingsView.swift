@@ -65,6 +65,7 @@ struct RecordingsView: View {
     @State private var confirmDelete: Take?
     @State private var confirmDeleteText: SavedDocument?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         NavigationStack {
@@ -172,57 +173,17 @@ struct RecordingsView: View {
     // REM  standard disclosure chevron and opens its transcript, where Share, Copy, Re-transcribe and Delete are labeled
     // REM  buttons. An audio-only row has one Transcribe button that never truncates. Play stays on the left. Share Audio
     // REM  and Delete are the standard left-swipe actions (VoiceOver offers them as actions on the row).
+    // REM  TK.026, locked 2026 DEC 17: fix Accessibility Dynamic Type squeezing on RecordingsView.
+    // REM  (1) Never use a greedy Color.clear inside the Play button (it expanded to ~45% of the row width).
+    // REM  (2) At Accessibility Dynamic Type sizes, stack the row vertically so every text line gets 100% of
+    // REM      the card width with zero mid-word wrapping.
     private func row(_ take: Take) -> some View {
         let document = take.isTranscribed ? TranscriptStore.document(containing: take.url.lastPathComponent) : nil
-        return HStack(alignment: .top, spacing: 12) {
-            Button {
-                player.toggle(take.url)
-            } label: {
-                ZStack {
-                    Color.clear
-                        .frame(minWidth: 44, minHeight: 44)
-                    Image(systemName: player.playing == take.url ? "stop.circle.fill" : "play.circle.fill")
-                        .font(.largeTitle)
-                        .symbolRenderingMode(.hierarchical)
-                }
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(player.playing == take.url ? "Stop" : "Play")
-
-            if let document {
-                Button { openDocument(document) } label: {
-                    HStack(alignment: .center, spacing: 8) {
-                        takeDetails(take)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(AppColors.secondaryInk)
-                            .accessibilityHidden(true)
-                    }
-                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens the transcript.")
+        return Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                accessibilityRow(take, document: document)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    takeDetails(take)
-                    // REM  TK.025, locked 2026 DEC 17: .controlSize(.large) guarantees >= 44 pt hit target on the button itself.
-                    ViewThatFits(in: .horizontal) {
-                        Button { transcribeTake(take) } label: {
-                            Label("Transcribe", systemImage: "text.bubble")
-                                .labelStyle(.titleAndIcon)
-                        }
-                        Button { transcribeTake(take) } label: {
-                            Text("Transcribe")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .tint(AppColors.accessibleBlue)
-                }
+                standardRow(take, document: document)
             }
         }
         .padding(.vertical, 4)
@@ -240,31 +201,153 @@ struct RecordingsView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func standardRow(_ take: Take, document: SavedDocument?) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            playButton(for: take, labeled: false)
+
+            if let document {
+                Button { openDocument(document) } label: {
+                    HStack(alignment: .center, spacing: 8) {
+                        takeDetails(take)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(AppColors.secondaryInk)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the transcript.")
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    takeDetails(take)
+                    transcribeButton(for: take)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func accessibilityRow(_ take: Take, document: SavedDocument?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let document {
+                Button { openDocument(document) } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(timeSpan(take))
+                                .font(.headline)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(AppColors.secondaryInk)
+                                .accessibilityHidden(true)
+                        }
+                        takeSecondaryDetails(take)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the transcript.")
+
+                playButton(for: take, labeled: true)
+            } else {
+                takeDetails(take)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        playButton(for: take, labeled: true)
+                        transcribeButton(for: take)
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        playButton(for: take, labeled: true)
+                        transcribeButton(for: take)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func playButton(for take: Take, labeled: Bool) -> some View {
+        let isPlaying = player.playing == take.url
+        if labeled {
+            Button {
+                player.toggle(take.url)
+            } label: {
+                Label(isPlaying ? "Stop" : "Play", systemImage: isPlaying ? "stop.circle.fill" : "play.circle.fill")
+                    .font(.body.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .tint(AppColors.accessibleBlue)
+            .accessibilityLabel(isPlaying ? "Stop" : "Play")
+        } else {
+            Button {
+                player.toggle(take.url)
+            } label: {
+                Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
+                    .font(.largeTitle)
+                    .symbolRenderingMode(.hierarchical)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .accessibilityLabel(isPlaying ? "Stop" : "Play")
+        }
+    }
+
+    private func transcribeButton(for take: Take) -> some View {
+        // REM  TK.025, locked 2026 DEC 17: .controlSize(.large) guarantees >= 44 pt hit target on the button itself.
+        ViewThatFits(in: .horizontal) {
+            Button { transcribeTake(take) } label: {
+                Label("Transcribe", systemImage: "text.bubble")
+                    .labelStyle(.titleAndIcon)
+            }
+            Button { transcribeTake(take) } label: {
+                Text("Transcribe")
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .tint(AppColors.accessibleBlue)
+    }
+
     /// Time, date and length, document, status and transcript preview — the same on every row.
     private func takeDetails(_ take: Take) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(timeSpan(take))
                 .font(.headline)
-            Text(details(take))
-                .font(.subheadline)
-                .monospacedDigit()
-                .foregroundStyle(AppColors.secondaryInk)
-            // REM  TK.012, locked 2026 DEC 17: every name starts "Transcript 2026-", so one clipped line hid the part
-            // REM  that tells takes apart. Two lines show the whole date and time at his text size.
-            if let name = take.documentName {
-                Label(name, systemImage: "doc.text")
-                    .font(.subheadline)
-                    .foregroundStyle(AppColors.secondaryInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            statusBadge(take)
-            if let transcript = take.transcript {
-                Text(transcript)
-                    .font(.subheadline)
-                    .lineLimit(2)
-            }
+                .fixedSize(horizontal: false, vertical: true)
+            takeSecondaryDetails(take)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func takeSecondaryDetails(_ take: Take) -> some View {
+        Text(details(take))
+            .font(.subheadline)
+            .monospacedDigit()
+            .foregroundStyle(AppColors.secondaryInk)
+            .fixedSize(horizontal: false, vertical: true)
+        // REM  TK.012, locked 2026 DEC 17: every name starts "Transcript 2026-", so one clipped line hid the part
+        // REM  that tells takes apart. Full-width wrapping shows the whole date and time at every text size.
+        if let name = take.documentName {
+            Label(name, systemImage: "doc.text")
+                .font(.subheadline)
+                .foregroundStyle(AppColors.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        statusBadge(take)
+        if let transcript = take.transcript {
+            Text(transcript)
+                .font(.subheadline)
+                .lineLimit(2)
+        }
     }
 
     private func openDocument(_ document: SavedDocument) {
@@ -285,10 +368,12 @@ struct RecordingsView: View {
             Label("Transcribed", systemImage: "checkmark.circle.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(AppColors.transcribedGreen)
+                .fixedSize(horizontal: false, vertical: true)
         } else {
             Label("Audio Only", systemImage: "waveform")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(AppColors.audioOnlyOrange)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

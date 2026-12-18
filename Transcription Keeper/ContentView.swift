@@ -731,14 +731,28 @@ struct ContentView: View {
             } else {
                 // Fits on every current iPhone at the default text size; at the largest accessibility sizes the
                 // same column scrolls — under the navigation bar, never under the status bar (TK.001).
-                ViewThatFits(in: .vertical) {
-                    mainColumn
-                    ScrollView {
-                        mainColumn
+                // REM  TK.026, locked 2026 DEC 17: resultsView (Transcript) must always live in a top-anchored ScrollView
+                // REM  so its header never overflows upward underneath the Liquid Glass Recordings (N) toolbar pill or status bar
+                // REM  at Accessibility Dynamic Type sizes.
+                Group {
+                    if showingResults {
+                        ScrollView {
+                            mainColumn
+                                .padding(.top, 8)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .clipped()
+                    } else {
+                        ViewThatFits(in: .vertical) {
+                            mainColumn
+                            ScrollView {
+                                mainColumn
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                        }
                     }
-                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { recordingsButton }
@@ -1533,8 +1547,6 @@ struct ContentView: View {
             .accessibilityLabel("New document")
             .padding(.horizontal)
             .disabled(queueRunning)
-
-            Spacer()
         }
     }
 

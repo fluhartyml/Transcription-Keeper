@@ -59,6 +59,18 @@ final class TranscriptionKeeperShakedownUITests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testShakedownAX3DynamicType() throws {
+        try shakedown(
+            size: "AX3",
+            launchArguments: [
+                "-UITestSeedRecording",
+                "-UIPreferredContentSizeCategoryName",
+                "UICTContentSizeCategoryAccessibilityXL"
+            ]
+        )
+    }
+
     // MARK: - The shakedown
 
     @MainActor
@@ -99,7 +111,7 @@ final class TranscriptionKeeperShakedownUITests: XCTestCase {
         // Scroll to the populated recordings section so both rows are visible, audited, and photographed.
         let transcribeButton = app.buttons["Transcribe"].firstMatch
         let transcribedRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Transcript 2026-12-17'")).firstMatch
-        for _ in 0..<3 where !(transcribeButton.isHittable && transcribedRow.isHittable) {
+        for _ in 0..<6 where !(transcribeButton.isHittable && transcribedRow.isHittable) {
             app.swipeUp()
         }
         XCTAssertTrue(transcribeButton.waitForExistence(timeout: 4), "[\(size)] Audio-only row 'Transcribe' button not found")
@@ -138,7 +150,7 @@ final class TranscriptionKeeperShakedownUITests: XCTestCase {
         let copyBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Copy'")).firstMatch
         let retranscribeBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Re-transcribe'")).firstMatch
         let deleteBtn = app.buttons.matching(NSPredicate(format: "label == 'Delete'")).firstMatch
-        for _ in 0..<2 where !deleteBtn.isHittable {
+        for _ in 0..<4 where !deleteBtn.isHittable {
             app.swipeUp()
         }
         XCTAssertTrue(shareAudioBtn.exists, "[\(size)] Transcript Share Audio button missing")
@@ -146,7 +158,7 @@ final class TranscriptionKeeperShakedownUITests: XCTestCase {
         XCTAssertTrue(retranscribeBtn.exists, "[\(size)] Transcript Re-transcribe button missing")
         XCTAssertTrue(deleteBtn.exists, "[\(size)] Transcript Delete button missing")
         Self.notes.append("[\(size)] Transcript actions: ShareText=\(shareTextBtn.exists), ShareAudio=\(shareAudioBtn.exists), Copy=\(copyBtn.exists), Re-transcribe=\(retranscribeBtn.exists), Delete=\(deleteBtn.exists)")
-        if size == "XXXL" {
+        if size == "XXXL" || size == "AX3" {
             visit(app, size: size, screen: "Transcript-actions")
         }
 
