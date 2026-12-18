@@ -106,6 +106,11 @@ final class TranscriptionKeeperShakedownUITests: XCTestCase {
         XCTAssertTrue(recordingsTitle.waitForExistence(timeout: 5), "[\(size)] Recordings sheet did not open")
         checkNoEllipsisMenus(app, size: size, screen: "Recordings")
         checkPrivacyTogglesOff(app, size: size)
+        // TK.029: verify standard .searchable search field exists in RecordingsView.
+        let searchField = app.searchFields.firstMatch
+        if !searchField.exists { app.swipeDown() }
+        XCTAssertTrue(searchField.waitForExistence(timeout: 4), "[\(size)] Recordings search field not found (TK.029)")
+        Self.notes.append("[\(size)] Recordings search field exists=\(searchField.exists)")
         visit(app, size: size, screen: "Recordings")
 
         // Scroll to the populated recordings section so both rows are visible, audited, and photographed.
@@ -135,22 +140,47 @@ final class TranscriptionKeeperShakedownUITests: XCTestCase {
         }
 
         // 4. Tap the transcribed row to open the Transcript screen (resultsView)
-        if transcribedRow.waitForExistence(timeout: 3) {
+        for _ in 0..<4 where !transcribedRow.isHittable {
+            app.swipeUp()
+        }
+        if transcribedRow.waitForExistence(timeout: 4) {
             transcribedRow.tap()
         } else {
             XCTFail("[\(size)] Could not tap transcribed row to open Transcript screen")
         }
-        let shareTextBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Share Text'")).firstMatch
-        XCTAssertTrue(shareTextBtn.waitForExistence(timeout: 5), "[\(size)] Transcript screen did not open (Share Text missing)")
+        let playBtn = app.buttons["Play recording"].firstMatch
+        XCTAssertTrue(playBtn.waitForExistence(timeout: 5), "[\(size)] Transcript screen did not open or Play recording button missing (TK.027)")
+        let scrubber = app.sliders["Playback position"].firstMatch
+        XCTAssertTrue(scrubber.exists, "[\(size)] Transcript playback scrubber missing (TK.027)")
+        let renameBtn = app.buttons["Rename document"].firstMatch
+        let editBtn = app.buttons["Edit transcript"].firstMatch
+        XCTAssertTrue(renameBtn.exists, "[\(size)] Transcript Rename button missing (TK.028)")
+        XCTAssertTrue(editBtn.exists, "[\(size)] Transcript Edit button missing (TK.028)")
         checkNoEllipsisMenus(app, size: size, screen: "Transcript")
         visit(app, size: size, screen: "Transcript")
+
+        // Verify Edit / Done toggle switches to accessible TextEditor and back cleanly (TK.028).
+        editBtn.tap()
+        let transcriptEditor = app.textViews["Transcript text"].firstMatch
+        let doneEditingBtn = app.buttons["Done editing transcript"].firstMatch
+        XCTAssertTrue(transcriptEditor.waitForExistence(timeout: 4), "[\(size)] Transcript TextEditor did not appear on Edit (TK.028)")
+        XCTAssertTrue(doneEditingBtn.exists, "[\(size)] Done editing transcript button missing (TK.028)")
+        doneEditingBtn.tap()
+        XCTAssertTrue(editBtn.waitForExistence(timeout: 4), "[\(size)] Edit transcript button did not return after Done (TK.028)")
+        Self.notes.append("[\(size)] Transcript TK.027/TK.028 controls: Play=\(playBtn.exists), Scrubber=\(scrubber.exists), Rename=\(renameBtn.exists), EditToggle=true")
+
+        let shareTextBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Share Text'")).firstMatch
+        for _ in 0..<4 where !shareTextBtn.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(shareTextBtn.exists, "[\(size)] Transcript Share Text button missing")
 
         // Scroll if needed at XXXL to verify all labeled Transcript actions exist.
         let shareAudioBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Share Audio'")).firstMatch
         let copyBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Copy'")).firstMatch
         let retranscribeBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Re-transcribe'")).firstMatch
         let deleteBtn = app.buttons.matching(NSPredicate(format: "label == 'Delete'")).firstMatch
-        for _ in 0..<4 where !deleteBtn.isHittable {
+        for _ in 0..<8 where !deleteBtn.isHittable {
             app.swipeUp()
         }
         XCTAssertTrue(shareAudioBtn.exists, "[\(size)] Transcript Share Audio button missing")

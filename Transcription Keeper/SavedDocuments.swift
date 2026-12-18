@@ -89,6 +89,40 @@ enum TranscriptStore {
             .sorted { $0.changed > $1.changed }
     }
 
+    /// Cleans a user-typed document title so it is always a safe filename.
+    static func sanitizeName(_ raw: String) -> String {
+        var cleaned = raw
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        while cleaned.hasPrefix(".") { cleaned.removeFirst() }
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // REM  TK.028, locked 2026 DEC 17: rename a saved document cleanly on disk so RecordingsView and iCloud stay in sync.
+    @discardableResult
+    static func rename(_ document: SavedDocument, to rawName: String) -> SavedDocument? {
+        let base = sanitizeName(rawName)
+        guard !base.isEmpty else { return nil }
+        if base == document.name { return document }
+
+        var candidate = base
+        var number = 2
+        while FileManager.default.fileExists(atPath: file(candidate).path) {
+            candidate = "\(base) \(number)"
+            number += 1
+        }
+
+        var updated = document
+        updated.name = candidate
+        updated.changed = .now
+        guard save(updated) else { return nil }
+        try? FileManager.default.removeItem(at: file(document.name))
+        mirrorToICloud(updated)
+        return updated
+    }
+
     static func delete(_ document: SavedDocument) {
         for url in document.audioURLs { try? FileManager.default.removeItem(at: url) }
         try? FileManager.default.removeItem(at: file(document.name))

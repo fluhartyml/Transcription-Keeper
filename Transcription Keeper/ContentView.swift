@@ -61,6 +61,14 @@ struct ContentView: View {
     @State private var copied = false
     @State private var choosingRetranscribe = false
     @State private var confirmingDeleteDocument = false
+    // TK.027: inline audio playback on the Transcript screen.
+    @State private var transcriptPlayer = TakePlayer()
+    @State private var selectedTakeIndex = 0
+    // TK.028: inline transcript editing toggle and document renaming.
+    @State private var isEditingTranscript = false
+    @FocusState private var isTranscriptEditorFocused: Bool
+    @State private var showingRenameAlert = false
+    @State private var renameDraft = ""
 
     /// Squelch's setting, held while push to talk borrows the gate. Zeroing the threshold
     /// and not putting it back would hand the slider back to him sitting at 0.
@@ -274,6 +282,10 @@ struct ContentView: View {
     // REM  TK.007: a take that already belongs to a document opens THAT document and is transcribed again in place —
     // REM  build 62 appended it to whatever document was open, which is how one take landed in its document twice.
     private func transcribeEarlier(_ url: URL) {
+        transcriptPlayer.stop()
+        selectedTakeIndex = 0
+        isEditingTranscript = false
+        isTranscriptEditorFocused = false
         if let owner = TranscriptStore.document(containing: url.lastPathComponent), owner.name != currentDocument?.name {
             currentDocument = owner
             documentParagraphs = owner.paragraphs
@@ -540,6 +552,10 @@ struct ContentView: View {
         let all = TranscriptStore.all().sorted { $0.created > $1.created }
         guard let name = currentDocument?.name, let index = all.firstIndex(where: { $0.name == name }),
               all.indices.contains(index + by) else { return }
+        transcriptPlayer.stop()
+        selectedTakeIndex = 0
+        isEditingTranscript = false
+        isTranscriptEditorFocused = false
         let next = all[index + by]
         currentDocument = next
         documentParagraphs = next.paragraphs
@@ -559,10 +575,29 @@ struct ContentView: View {
         documentParagraphs = paragraphs
         if var document = currentDocument {
             document.paragraphs = paragraphs
+            if document.audio.count == 1, let onlyTake = document.audio.first {
+                var texts = document.takeText ?? [:]
+                texts[onlyTake] = document.text
+                document.takeText = texts
+            } else if document.audio.count == paragraphs.count {
+                var texts = document.takeText ?? [:]
+                for (fileName, paragraph) in zip(document.audio, paragraphs) {
+                    texts[fileName] = paragraph
+                }
+                document.takeText = texts
+            }
             document.changed = .now
             TranscriptStore.save(document)
             TranscriptStore.mirrorToICloud(document)
             currentDocument = document
+        }
+    }
+
+    private func renameCurrentDocument() {
+        guard let document = currentDocument else { return }
+        if let updated = TranscriptStore.rename(document, to: renameDraft) {
+            currentDocument = updated
+            refreshCounts()
         }
     }
 
@@ -757,6 +792,13 @@ struct ContentView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { recordingsButton }
                     ToolbarItem(placement: .topBarTrailing) { infoButton }
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("Done") {
+                            isEditingTranscript = false
+                            isTranscriptEditorFocused = false
+                        }
+                    }
                 }
             }
         }
@@ -792,6 +834,7 @@ struct ContentView: View {
             }
         }
         .onDisappear {
+            transcriptPlayer.stop()
             recorder.stopMonitoring()
         }
         .alert("Microphone Access Required", isPresented: $showingPermissionAlert) {
@@ -822,18 +865,43 @@ struct ContentView: View {
         } message: {
             Text("The document and its recordings are removed from this iPhone and can't be brought back.")
         }
+        .alert("Rename Document", isPresented: $showingRenameAlert) {
+            TextField("Document name", text: $renameDraft)
+            Button("Save") { renameCurrentDocument() }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Enter a new name for this transcript.")
+        }
         .sheet(isPresented: $showingAbout) {
             AboutView()
         }
         .sheet(isPresented: $showingRecordings, onDismiss: refreshCounts) {
             RecordingsView(transcribe: transcribeEarlier) { document in
+                transcriptPlayer.stop()
+                selectedTakeIndex = 0
+                isEditingTranscript = false
+                isTranscriptEditorFocused = false
                 currentDocument = document
                 documentParagraphs = document.paragraphs
                 documentAudio = document.audioURLs
                 showingResults = true
             }
         }
-        .onChange(of: recorder.isSessionActive, initial: true) { refreshCounts() }
+        .onChange(of: showingResults) {
+            if !showingResults {
+                transcriptPlayer.stop()
+                isEditingTranscript = false
+                isTranscriptEditorFocused = false
+            }
+        }
+        .onChange(of: recorder.isSessionActive, initial: true) {
+            if recorder.isSessionActive {
+                transcriptPlayer.stop()
+                isEditingTranscript = false
+                isTranscriptEditorFocused = false
+            }
+            refreshCounts()
+        }
         .onAppear {
             TranscriptStore.receiveShared()
             TranscriptStore.repairDuplicates()
@@ -843,7 +911,9 @@ struct ContentView: View {
         // REM  B-031.4: "yes add share to transcription keeper too." A text shared while the app sat in the background
         // REM  is picked up when you come back to it, so Saved shows it without a relaunch.
         .onChange(of: scenePhase) {
-            if scenePhase == .active, TranscriptStore.receiveShared() > 0 {
+            if scenePhase != .active {
+                transcriptPlayer.pause()
+            } else if TranscriptStore.receiveShared() > 0 {
                 refreshCounts()
             }
         }
@@ -1412,6 +1482,9 @@ struct ContentView: View {
     }
 
     private func deleteCurrentDocument() {
+        transcriptPlayer.stop()
+        isEditingTranscript = false
+        isTranscriptEditorFocused = false
         if let document = currentDocument { TranscriptStore.delete(document) }
         startNewRecording()
         refreshCounts()
@@ -1441,6 +1514,182 @@ struct ContentView: View {
         return "Recording \(number) · " + start.formatted(date: .omitted, time: .shortened)
     }
 
+    private var activePlaybackURL: URL? {
+        let audio = shareableAudio
+        guard !audio.isEmpty else { return nil }
+        let safeIndex = min(max(selectedTakeIndex, 0), audio.count - 1)
+        return audio[safeIndex]
+    }
+
+    private func formatPlaybackTime(_ time: TimeInterval) -> String {
+        let total = max(0, Int(time.rounded(.down)))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let seconds = total % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+
+    @ViewBuilder
+    private var transcriptEditControls: some View {
+        if let doc = currentDocument {
+            Button {
+                renameDraft = doc.name
+                showingRenameAlert = true
+            } label: {
+                Label("Rename", systemImage: "pencil")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(AccessibleCapsuleButtonStyle(foreground: AppColors.accessibleBlue))
+            .accessibilityLabel("Rename document")
+            .disabled(queueRunning)
+        }
+
+        Button {
+            isEditingTranscript.toggle()
+            isTranscriptEditorFocused = isEditingTranscript
+        } label: {
+            Label(isEditingTranscript ? "Done" : "Edit",
+                  systemImage: isEditingTranscript ? "checkmark" : "square.and.pencil")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(AccessibleCapsuleButtonStyle(foreground: AppColors.accessibleBlue))
+        .accessibilityLabel(isEditingTranscript ? "Done editing transcript" : "Edit transcript")
+    }
+
+    @ViewBuilder
+    private var transcriptPlaybackCard: some View {
+        let audio = shareableAudio
+        if !audio.isEmpty, let url = activePlaybackURL {
+            let safeIndex = min(max(selectedTakeIndex, 0), audio.count - 1)
+            let isPlayingThis = transcriptPlayer.activeURL == url && transcriptPlayer.isPlaying
+            let current = transcriptPlayer.activeURL == url ? transcriptPlayer.currentTime : 0
+            let total = transcriptPlayer.activeURL == url ? transcriptPlayer.duration : 0
+
+            VStack(alignment: .leading, spacing: 10) {
+                if audio.count > 1 {
+                    HStack(spacing: 8) {
+                        Button {
+                            selectedTakeIndex = max(0, safeIndex - 1)
+                            transcriptPlayer.stop()
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.body.weight(.semibold))
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(AppColors.accessibleBlue)
+                        .disabled(safeIndex == 0)
+                        .accessibilityLabel("Previous recording")
+
+                        Text("Take \(safeIndex + 1) of \(audio.count)")
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .frame(maxWidth: .infinity)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Button {
+                            selectedTakeIndex = min(audio.count - 1, safeIndex + 1)
+                            transcriptPlayer.stop()
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.body.weight(.semibold))
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(AppColors.accessibleBlue)
+                        .disabled(safeIndex >= audio.count - 1)
+                        .accessibilityLabel("Next recording")
+                    }
+                }
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Button {
+                            transcriptPlayer.togglePlayPause(url)
+                        } label: {
+                            Label(isPlayingThis ? "Pause" : "Play",
+                                  systemImage: isPlayingThis ? "pause.fill" : "play.fill")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(AppColors.accessibleBlue)
+                        .accessibilityLabel(isPlayingThis ? "Pause recording" : "Play recording")
+
+                        Slider(
+                            value: Binding(
+                                get: { current },
+                                set: { transcriptPlayer.seek(to: $0, url: url) }
+                            ),
+                            in: 0...max(total, 0.01)
+                        )
+                        .tint(AppColors.accessibleBlue)
+                        .accessibilityLabel("Playback position")
+                        .accessibilityValue("\(formatPlaybackTime(current)) of \(formatPlaybackTime(total))")
+
+                        Text("\(formatPlaybackTime(current)) / \(formatPlaybackTime(total))")
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(AppColors.secondaryInk)
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        Button {
+                            transcriptPlayer.togglePlayPause(url)
+                        } label: {
+                            Image(systemName: isPlayingThis ? "pause.fill" : "play.fill")
+                                .font(.title3.weight(.semibold))
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(AppColors.accessibleBlue)
+                        .accessibilityLabel(isPlayingThis ? "Pause recording" : "Play recording")
+
+                        VStack(spacing: 4) {
+                            Slider(
+                                value: Binding(
+                                    get: { current },
+                                    set: { transcriptPlayer.seek(to: $0, url: url) }
+                                ),
+                                in: 0...max(total, 0.01)
+                            )
+                            .tint(AppColors.accessibleBlue)
+                            .accessibilityLabel("Playback position")
+                            .accessibilityValue("\(formatPlaybackTime(current)) of \(formatPlaybackTime(total))")
+
+                            HStack {
+                                Text(formatPlaybackTime(current))
+                                Spacer()
+                                Text(formatPlaybackTime(total))
+                            }
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(AppColors.secondaryInk)
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(AppColors.actionSurface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(AppColors.actionBorder, lineWidth: 1)
+                    )
+            )
+            .task(id: url) {
+                transcriptPlayer.load(url)
+            }
+        }
+    }
+
     private var resultsView: some View {
         VStack(spacing: 16) {
             // REM  EDITABLE, AND SWIPE BETWEEN DOCUMENTS — his ask 2026-10-27: "can it have swipe left and right between
@@ -1448,7 +1697,7 @@ struct ContentView: View {
             // REM  place and saved as typed; a blank line splits paragraphs. Swipe left = older document, right = newer,
             // REM  in the order they were made (editing would reorder a list sorted by last change). Not while a take is
             // REM  still transcribing into this one.
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 // REM  TK.024, locked 2026 DEC 17: let the document title stack above "1 of 1" instead of clipping.
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1477,25 +1726,65 @@ struct ContentView: View {
                     }
                 }
 
-                TextEditor(text: $editText)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 160, maxHeight: 320)
-                    .padding(8)
-                    .background(Color.gray.opacity(0.1), in: .rect(cornerRadius: 16))
-                    .onChange(of: editText) { applyEdit() }
-                    .onChange(of: documentParagraphs, initial: true) {
-                        // Only a change from elsewhere (a new take, a swipe) rewrites the editor — never the typing itself,
-                        // or a fresh blank line for a new paragraph would vanish as it is typed.
-                        if Self.paragraphs(of: editText) != documentParagraphs {
-                            editText = documentParagraphs.joined(separator: "\n\n")
-                        }
+                // TK.028: Rename document and Edit/Done transcript toggle.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { transcriptEditControls }
+                    VStack(spacing: 10) { transcriptEditControls }
+                }
+
+                // TK.027: Inline audio playback bar for the document's audio take(s).
+                transcriptPlaybackCard
+
+                // TK.028: Readable card in view mode; accessible TextEditor in edit mode.
+                Group {
+                    if isEditingTranscript {
+                        TextEditor(text: $editText)
+                            .focused($isTranscriptEditorFocused)
+                            .font(.body)
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 160, maxHeight: 320)
+                            .padding(10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(AppColors.actionSurface)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(AppColors.accessibleBlue, lineWidth: 1.5)
+                                    )
+                            )
+                            .accessibilityLabel("Transcript text")
+                    } else {
+                        Text(editText.isEmpty ? "No transcript text yet." : editText)
+                            .font(.body)
+                            .foregroundStyle(editText.isEmpty ? AppColors.secondaryInk : .primary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(AppColors.actionSurface)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(AppColors.actionBorder, lineWidth: 1)
+                                    )
+                            )
                     }
+                }
+                .onChange(of: editText) { applyEdit() }
+                .onChange(of: documentParagraphs, initial: true) {
+                    // Only a change from elsewhere (a new take, a swipe) rewrites the editor — never the typing itself,
+                    // or a fresh blank line for a new paragraph would vanish as it is typed.
+                    if Self.paragraphs(of: editText) != documentParagraphs {
+                        editText = documentParagraphs.joined(separator: "\n\n")
+                    }
+                }
             }
             .padding(.horizontal)
             .contentShape(Rectangle())
             .simultaneousGesture(
                 DragGesture(minimumDistance: 40).onEnded { drag in
+                    guard !isEditingTranscript else { return }
                     guard abs(drag.translation.width) > abs(drag.translation.height) * 2 else { return }
                     swipeDocument(drag.translation.width < 0 ? 1 : -1)
                 }
@@ -1527,7 +1816,12 @@ struct ContentView: View {
             .padding(.horizontal)
 
             // New recording button — the main action, so the only prominent one.
-            Button { showingResults = false } label: {
+            Button {
+                transcriptPlayer.stop()
+                isEditingTranscript = false
+                isTranscriptEditorFocused = false
+                showingResults = false
+            } label: {
                 Label("Record Next Paragraph", systemImage: "mic.fill")
                     .frame(maxWidth: .infinity)
             }
@@ -1578,6 +1872,10 @@ struct ContentView: View {
     }
 
     private func startNewRecording() {
+        transcriptPlayer.stop()
+        selectedTakeIndex = 0
+        isEditingTranscript = false
+        isTranscriptEditorFocused = false
         showingResults = false
         documentParagraphs = []
         documentAudio = []

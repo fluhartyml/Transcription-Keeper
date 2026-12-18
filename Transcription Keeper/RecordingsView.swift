@@ -19,33 +19,136 @@
 import SwiftUI
 import AVFoundation
 
-/// Plays one take at a time, inline in the list.
+/// Plays one take at a time — inline in RecordingsView and with full scrub/pause controls on the Transcript screen (TK.027).
+@MainActor
 @Observable
 final class TakePlayer: NSObject, AVAudioPlayerDelegate {
-    private(set) var playing: URL?
-    private var player: AVAudioPlayer?
+    private(set) var activeURL: URL?
+    private(set) var isPlaying = false
+    private(set) var currentTime: TimeInterval = 0
+    private(set) var duration: TimeInterval = 0
 
+    /// Currently actively playing URL (nil when paused or stopped), used by RecordingsView rows.
+    var playing: URL? { isPlaying ? activeURL : nil }
+
+    private var player: AVAudioPlayer?
+    private var timer: Timer?
+
+    /// Loads metadata (duration) for a take without starting audio playback.
+    func load(_ url: URL) {
+        if activeURL == url { return }
+        stop()
+        activeURL = url
+        if let p = try? AVAudioPlayer(contentsOf: url) {
+            duration = p.duration
+            currentTime = 0
+        }
+    }
+
+    /// Play/stop toggle used by RecordingsView list rows.
     func toggle(_ url: URL) {
         if playing == url { stop(); return }
-        stop()
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
-        try? session.setActive(true)
-        guard let player = try? AVAudioPlayer(contentsOf: url) else { return }
-        player.delegate = self
-        player.play()
-        self.player = player
-        playing = url
+        startPlayback(of: url, from: 0)
+    }
+
+    /// Play/pause toggle preserving scrubber position, used on the Transcript screen (TK.027).
+    func togglePlayPause(_ url: URL) {
+        if activeURL == url {
+            if isPlaying {
+                pause()
+                return
+            }
+            if let player {
+                configureAudioSession()
+                player.currentTime = currentTime
+                player.play()
+                isPlaying = true
+                startTimer()
+                return
+            }
+            startPlayback(of: url, from: currentTime)
+            return
+        }
+        startPlayback(of: url, from: 0)
+    }
+
+    /// Seeks playback to a chosen time in seconds.
+    func seek(to time: TimeInterval, url: URL) {
+        if activeURL != url { load(url) }
+        let clamped = max(0, min(time, duration))
+        currentTime = clamped
+        player?.currentTime = clamped
+    }
+
+    func pause() {
+        player?.pause()
+        isPlaying = false
+        stopTimer()
     }
 
     func stop() {
+        stopTimer()
         player?.stop()
         player = nil
-        playing = nil
+        activeURL = nil
+        isPlaying = false
+        currentTime = 0
+        duration = 0
+    }
+
+    private func startPlayback(of url: URL, from startTime: TimeInterval) {
+        stopTimer()
+        player?.stop()
+        player = nil
+        configureAudioSession()
+        guard let newPlayer = try? AVAudioPlayer(contentsOf: url) else {
+            activeURL = url
+            isPlaying = false
+            return
+        }
+        newPlayer.delegate = self
+        duration = newPlayer.duration
+        let clamped = max(0, min(startTime, newPlayer.duration))
+        newPlayer.currentTime = clamped
+        newPlayer.play()
+        player = newPlayer
+        activeURL = url
+        currentTime = clamped
+        isPlaying = true
+        startTimer()
+    }
+
+    private func configureAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+        try? session.setActive(true)
+    }
+
+    private func startTimer() {
+        stopTimer()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let player = self.player, self.isPlaying else { return }
+                self.currentTime = player.currentTime
+                if self.duration <= 0 { self.duration = player.duration }
+            }
+        }
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func handleFinished() {
+        stopTimer()
+        isPlaying = false
+        currentTime = 0
+        player?.currentTime = 0
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in self.stop() }
+        Task { @MainActor in self.handleFinished() }
     }
 }
 
@@ -64,64 +167,109 @@ struct RecordingsView: View {
     @State private var player = TakePlayer()
     @State private var confirmDelete: Take?
     @State private var confirmDeleteText: SavedDocument?
+    @State private var searchText = ""
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var trimmedSearch: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isSearching: Bool { !trimmedSearch.isEmpty }
+
+    private var filteredTakes: [Take] {
+        guard isSearching else { return takes }
+        let query = trimmedSearch
+        return takes.filter { take in
+            if let name = take.documentName, name.localizedCaseInsensitiveContains(query) { return true }
+            if let text = take.transcript, text.localizedCaseInsensitiveContains(query) { return true }
+            if timeSpan(take).localizedCaseInsensitiveContains(query) { return true }
+            if details(take).localizedCaseInsensitiveContains(query) { return true }
+            if let date = take.started ?? take.finished,
+               date.formatted(date: .long, time: .shortened).localizedCaseInsensitiveContains(query) {
+                return true
+            }
+            return false
+        }
+    }
+
+    private var filteredTexts: [SavedDocument] {
+        guard isSearching else { return texts }
+        let query = trimmedSearch
+        return texts.filter { doc in
+            if doc.name.localizedCaseInsensitiveContains(query) { return true }
+            if doc.text.localizedCaseInsensitiveContains(query) { return true }
+            if doc.created.formatted(date: .abbreviated, time: .shortened).localizedCaseInsensitiveContains(query) { return true }
+            if doc.changed.formatted(date: .abbreviated, time: .shortened).localizedCaseInsensitiveContains(query) { return true }
+            return false
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Picker("Delete after", selection: $days) {
-                        ForEach(TranscriptStore.lifetimes, id: \.days) { Text($0.label).tag($0.days) }
-                    }
-                } footer: {
-                    Text("A document and its recordings are deleted this long after its last change.")
-                        .foregroundStyle(AppColors.secondaryInk)
-                }
-
-                // Privacy (Michael, 2026-12-17 1:45 PM): both off by default, so the app keeps everything on this iPhone
-                // and transcribes on it unless he turns one on.
-                Section("Privacy & Storage") {
-                    Toggle(isOn: $syncToICloud) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Sync to iCloud Drive")
-                            Text(syncToICloud
-                                 ? "Copies of your documents and recordings are kept in iCloud Drive › Transcription Keeper."
-                                 : "Off: documents and recordings are stored only on this iPhone.")
-                                .font(.footnote)
-                                .foregroundStyle(AppColors.secondaryInk)
+                if !isSearching {
+                    Section {
+                        Picker("Delete after", selection: $days) {
+                            ForEach(TranscriptStore.lifetimes, id: \.days) { Text($0.label).tag($0.days) }
                         }
-                    }
-                    Toggle(isOn: $allowServerFallback) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Allow Apple Server Transcription Fallback")
-                            Text(allowServerFallback
-                                 ? "If on-device transcription isn't available, audio may be sent to Apple's servers."
-                                 : "Off: transcription happens only on this iPhone; nothing is sent to Apple's servers.")
-                                .font(.footnote)
-                                .foregroundStyle(AppColors.secondaryInk)
-                        }
-                    }
-                }
-
-                Section(takes.count == 1 ? "1 Recording" : "\(takes.count) Recordings") {
-                    if takes.isEmpty {
-                        Text("No recordings are on this iPhone.")
+                    } footer: {
+                        Text("A document and its recordings are deleted this long after its last change.")
                             .foregroundStyle(AppColors.secondaryInk)
                     }
-                    ForEach(takes) { take in
-                        row(take)
+
+                    // Privacy (Michael, 2026-12-17 1:45 PM): both off by default, so the app keeps everything on this iPhone
+                    // and transcribes on it unless he turns one on.
+                    Section("Privacy & Storage") {
+                        Toggle(isOn: $syncToICloud) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Sync to iCloud Drive")
+                                Text(syncToICloud
+                                     ? "Copies of your documents and recordings are kept in iCloud Drive › Transcription Keeper."
+                                     : "Off: documents and recordings are stored only on this iPhone.")
+                                    .font(.footnote)
+                                    .foregroundStyle(AppColors.secondaryInk)
+                            }
+                        }
+                        Toggle(isOn: $allowServerFallback) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Allow Apple Server Transcription Fallback")
+                                Text(allowServerFallback
+                                     ? "If on-device transcription isn't available, audio may be sent to Apple's servers."
+                                     : "Off: transcription happens only on this iPhone; nothing is sent to Apple's servers.")
+                                    .font(.footnote)
+                                    .foregroundStyle(AppColors.secondaryInk)
+                            }
+                        }
                     }
                 }
 
-                if !texts.isEmpty {
+                if !isSearching || !filteredTakes.isEmpty {
+                    Section(filteredTakes.count == 1 ? "1 Recording" : "\(filteredTakes.count) Recordings") {
+                        if filteredTakes.isEmpty && !isSearching {
+                            Text("No recordings are on this iPhone.")
+                                .foregroundStyle(AppColors.secondaryInk)
+                        }
+                        ForEach(filteredTakes) { take in
+                            row(take)
+                        }
+                    }
+                }
+
+                if !filteredTexts.isEmpty {
                     Section("Shared Text") {
-                        ForEach(texts) { document in
+                        ForEach(filteredTexts) { document in
                             textRow(document)
                         }
                     }
                 }
             }
+            .overlay {
+                if isSearching && filteredTakes.isEmpty && filteredTexts.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
+                }
+            }
+            .searchable(text: $searchText, prompt: "Search recordings and transcripts")
             .navigationTitle("Recordings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
